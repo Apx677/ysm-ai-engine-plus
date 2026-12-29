@@ -1,181 +1,40 @@
-<div align="center">
+# YSM AI Engine · 建模工作区
 
-<img src="assets/banner.png" alt="YSM AI Engine Banner" width="100%" />
+**学习部署 [github.com/Apx677/ysm-ai-engine-private](https://github.com/Apx677/ysm-ai-engine-private)**
 
-<br />
-
-# YSM AI Engine
-
-**专为 AI Agent 打造的《我的世界》YSM 模型程序化建模、SSAO 软渲染、WebGL2 预览与合规校验引擎**
-
-[![CI](https://github.com/chenx5452321/ysm-ai-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/chenx5452321/ysm-ai-engine/actions/workflows/ci.yml)
-[![Stars](https://img.shields.io/github/stars/chenx5452321/ysm-ai-engine?style=flat&color=8b7cff)](https://github.com/chenx5452321/ysm-ai-engine/stargazers)
-[![Forks](https://img.shields.io/github/forks/chenx5452321/ysm-ai-engine?style=flat&color=38bdf8)](https://github.com/chenx5452321/ysm-ai-engine/network/members)
-[![License: Beerware](https://img.shields.io/badge/License-Beerware-f59e0b.svg)](LICENSE)
-[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB.svg)](https://www.python.org/)
-[![YSM Spec](https://img.shields.io/badge/YSM-2.5%20%2F%202.6.0-c084fc.svg)](#-使用指南python-api--命令行全流程)
-
-[效果展示](#-效果展示) · [工作原理](#-端到端流水线) · [核心特性](#-核心特性) · [快速安装](#-安装与快速上手) · [3D 预览器](#第-5-步启动零依赖-webgl2-实时-3d-预览台) · [AI 协作指南](#-配合-ai-agent-使用) · [贡献者](#-贡献者-contributors)
-
-</div>
-
----
-
-**YSM AI Engine** 是一套面向 AI 编程助手（Antigravity、Claude Code、Cursor、Codex 等）及程序化建模工作流的开源 **Minecraft Yes Steve Model (YSM)** 研发框架。  
-它让 AI 无需打开 Blockbench 图形界面，即可通过纯 Python 代码完成 **「三视图精确量尺 → 程序化体素建模与 UV 自动装箱 → 离线 SSAO / 50-50 叠图自检 & WebGL2 实时预览 → YSM 2.6.0 零报错校验 → 一键打包 `.zip` 与 `.bbmodel`」** 全链路生产。
-
-
----
-
-## ✨ 效果展示
-
-以下效果图完全由本引擎从零程序化生成（内置完整示例 [`examples/skull_hoodie_girl`](examples/skull_hoodie_girl)），并使用内置 **切平面修正 SSAO 软渲染器** 离线出图对比验证：
-
-### 1. 正 / 左正侧 / 背正交三视图 & 3/4 视角对比
-<p align="center">
-  <img src="docs/showcase/turnaround.png" alt="三视图对比" width="100%" />
-</p>
-
-### 2. 50/50 叠图精准对齐校验（`ysm-render overlay`）
-<p align="center">
-  <img src="docs/showcase/head_overlay.png" alt="正面头部 50/50 叠图对齐" width="100%" />
-</p>
-
-### 3. 纯白模 SSAO 体块厚度自检 & 动画姿态检验
-| 纯白模 SSAO（体块与层次检查） | 基础动作绑定实拍（`idle / walk / run / sneaking / jump / sit`） |
-| :---: | :---: |
-| ![纯白模检查](docs/showcase/clay.png) | ![动画姿态检验](docs/showcase/poses.png) |
-
----
-
-## 🔄 端到端流水线
-
-```mermaid
-flowchart LR
-    A["🎨 角色三视图 / 设定图"] --> B["📏 ysm-analyze<br/>自动裁切 · 标尺 · 提色"]
-    B --> C["🧱 ysm_engine.builder<br/>Bedrock 1.12 体素 & 整数 UV 装箱"]
-    C --> D["🔍 ysm-render / ysm-viewer<br/>SSAO 三视图 · 50/50 叠图 · WebGL2 预览"]
-    D -- "视觉比对迭代精修" --> C
-    D --> E["✅ ysm-validate<br/>YSM 2.6.0 零报错合规校验"]
-    E --> F["📦 ysm-package<br/>一键交付 .zip & .bbmodel"]
-```
-
----
-
-## 🚀 核心特性
-
-| 模块 | 核心能力 |
-| :--- | :--- |
-| **🧱 程序化建模与自动 UV**<br>`ysm_engine.builder` | 内置 Bedrock `1.12.0` 骨骼树构建、X=0 自动对称镜像（`add_mirrored_cube`，自动翻转旋转符号与左右贴图）、纯色/渐变/像素绘制回调（`face_painter`）；`ShelfPacker` 自动装箱生成**零重叠非零整数 per-face UV**，并为每个面保留私有 **1px bleed gutter**（边缘像素外扩，避免线性采样串色）；一键提取第一人称手臂 `models/arm.json`。 |
-| **🎥 零 GPU SSAO 软渲染器**<br>`ysm_engine.renderer` | 纯 NumPy + PIL 实现，无需启动游戏或显卡上下文即可高速出图：支持**三点棚拍柔光 + 切平面修正 SSAO**、自动包围盒定焦、**`50/50` 叠图精准对齐**、Molang 动画姿态批量渲染与骨骼枢轴可视化。 |
-| **🌐 原生 WebGL2 3D 预览台**<br>`ysm_engine.viewer` | 零前端构建依赖、零第三方 JS 库，启动 `ysm-viewer` 即可在浏览器实时查看模型；支持 `.zip` / `.bbmodel` / 文件夹拖拽、逐骨骼调姿、动画播放、环境光与 360° 天空盒/HDR 光照检视。 |
-| **📏 参考图定量分析器**<br>`ysm_engine.analyze_ref` | 自动切分 1/2/3 视图设定图、统一脚底到头顶像素标尺、提取主色调色板，导出 Bedrock 单位网格标尺图（`ref_ruler.png`）与轮廓宽高测量 JSON。 |
-| **✅ 严格校验 & 双格式交付**<br>`validate` / `export_bbmodel` / `package` | 自动校验 UTF-8 无 BOM、`ysm.json` `spec=2`、文件路径大小写、整数 UV 与非零尺寸、18 项核心骨骼与 Locator 嵌套、`arm.json` 及 29 个基础动作的来源；0 错误后一键输出游戏可用的 `.zip` 与可编辑的 `.bbmodel`。 |
-| **🤖 AI Agent 协作规范**<br>`prompts/` | 内置 [`prompts/AGENT_GUIDE.md`](prompts/AGENT_GUIDE.md) 与 [`prompts/SKILL.md`](prompts/SKILL.md)，让 AI 直接掌握 Bedrock 旋转正负号、独立眼部图层、分层片状发丝与 4 阶段视觉自检闭环。 |
-
----
-
-## 📦 安装与快速上手
-
-环境要求：**Python 3.9+**（仅需轻量依赖 `numpy` 与 `pillow`）。
-
-### 方式 A：可编辑安装（推荐，全局使用 CLI 与 Python 包）
-
-```bash
-git clone https://github.com/chenx5452321/ysm-ai-engine.git
-cd ysm-ai-engine
-pip install -e .
-```
-
-安装后即可在任意项目目录下直接使用全部 **6 个 CLI 命令**：
-
-| 命令 | 用途说明 |
-| :--- | :--- |
-| `ysm-analyze` | 分析参考三视图并生成 Bedrock 单位标尺与色板数据 |
-| `ysm-render` | 渲染白模 SSAO、正交三视图对比、特写、50/50 叠图、动作与骨骼枢轴 |
-| `ysm-viewer` | 启动本地零依赖 WebGL2 3D 交互预览与逐骨骼调姿台 |
-| `ysm-validate` | 执行 YSM 2.5 / 2.6.0 全项合规校验（必须 `0 errors`） |
-| `ysm-package` | 校验并一键打包游戏安装包 `.zip` 与 Blockbench 工程 `.bbmodel` |
-| `ysm-export-bbmodel` | 单独将 `main.json` + 贴图 + 动画导出为 `.bbmodel` |
-
-### 方式 B：零安装即拷即用（Portable 模式）
-
-1. 安装依赖：`pip install -r requirements.txt`
-2. 将整个 `ysm_engine/` 目录直接复制到你的新模型项目根目录；
-3. 在脚本中 `from ysm_engine import YSMModel, ...`，或通过 `python -m ysm_engine.validate ...` 直接调用。
-
-### 一键运行内置示例与回归测试
-
-```bash
-# 1. 一键复现 skull_hoodie_girl 全部渲染、校验与 .zip / .bbmodel 产物
-python examples/skull_hoodie_girl/run_all.py
-
-# 2. 启动 3D 预览器实时查看刚刚生成的模型
-ysm-viewer examples/skull_hoodie_girl/out/skull_hoodie_girl
-
-# 3. 运行全链路单元测试
-python -m unittest discover -s tests -v
-```
+AI 收到这句话时，将本仓库完整放在新工作区根目录，包含 `.agents/`。本机 Git 未登录时可用已授权的 GitHub 连接器读取本仓库。保留已有文件，读 [AGENTS.md](AGENTS.md)，执行 `python bootstrap.py`，通过后即可开始。概念与建模技能已随仓库提供。
 
 <details>
-<summary>📂 <b>点击展开完整仓库目录结构</b></summary>
+<summary>安装与本机工具</summary>
 
-```text
-ysm-ai-engine/
-├── README.md                          # 本文档
-├── CONTRIBUTING.md                    # 贡献指南
-├── LICENSE                            # Beerware 啤酒开源协议
-├── pyproject.toml                     # 包配置与 6 个 CLI 入口
-├── requirements.txt                   # 轻量依赖 (numpy, pillow)
-│
-├── .github/                           # CI 自动化测试与 Issue 模板
-│   ├── workflows/ci.yml
-│   └── ISSUE_TEMPLATE/
-│
-├── assets/                            # 仓库视觉资源（Banner 与贡献者头像）
-│   ├── banner.png
-│   └── contributors/gemini.png
-│
-├── ysm_engine/                        # 核心引擎包（支持 pip 安装或直接拷贝复用）
-│   ├── __init__.py
-│   ├── builder.py                     # YSMModel, ShelfPacker, 像素绘图工具, arm.json 提取
-│   ├── renderer.py                    # BedrockScene, 切平面 SSAO, 三视图/白模/50-50 叠图/动作/骨骼渲染
-│   ├── analyze_ref.py                 # 参考三视图自动裁切、像素标尺与色板测量
-│   ├── validate.py                    # YSM 2.5 / 2.6.0 合规校验器
-│   ├── export_bbmodel.py              # Blockbench .bbmodel 导出器
-│   ├── package.py                     # 校验 + .zip / .bbmodel 打包器
-│   ├── viewer.py                      # 零依赖本地 WebGL2 3D 模型预览器服务 (ysm-viewer)
-│   └── viewer_static/                 # 纯原生 WebGL2 展示与骨骼调姿前端资源
-│
-├── prompts/                           # AI Agent 上下文规范与 Skill 模板
-│   ├── AGENT_GUIDE.md                 # AI 建模 SOP、Bedrock 坐标系与 YSM 2.6.0 硬性规范
-│   └── SKILL.md                       # 可直接导入 Antigravity / Claude Code / Cursor 的 Skill 文件
-│
-├── examples/                          # 完整可复现示例工程
-│   └── skull_hoodie_girl/
-│       ├── reference/reference_3view.jpg
-│       ├── build_model.py             # 28 根骨骼、169 个体素、独立 3×2 眼部图层与片状长发建模源码
-│       ├── build_animations.py        # 29 个基础动作、arm 动画与 ysm.json 清单生成
-│       └── run_all.py                 # 一键复现示例全部渲染、校验与打包产物
-│
-├── docs/showcase/                     # README 展示效果图
-└── tests/                             # 自动化全链路与预览器回归测试
-    ├── test_pipeline.py
-    └── test_viewer.py
+在空目录使用有权读取私有库的 Git 和 Python 3.9+。如果已导入仓库，跳过克隆。
+
+```bash
+git clone https://github.com/Apx677/ysm-ai-engine-private.git .
+python bootstrap.py
 ```
+
+首次创建本地 `.venv`，以可编辑模式安装引擎并运行单元测试。再次运行会检查并复用环境。命令行工具位于 Windows 的 `.venv/Scripts/` 或 macOS、Linux 的 `.venv/bin/`。下方示例假定已激活环境。
+
+- Windows 双击 `启动YSM预览.cmd`，拖入模型。双击 `重新生成示例.cmd` 会更新内置示例的输出。
+- PowerShell 在当前目录运行 `.\检查YSM.ps1 -Model PACK`。继承游戏动作时加 `-Fallback DEFAULT`，打包加 `-Package`。PACK 含 `ysm.json`，DEFAULT 指目标实例的 `built/default`。
+- 每个角色使用独立的顶层文件夹。Git 默认忽略新建的顶层目录，角色资料请单独备份。
 
 </details>
 
----
+[建模速查](prompts/AGENT_GUIDE.md) · [完整 Python 示例](examples/skull_hoodie_girl/run_all.py) · [上游项目](https://github.com/chenx5452321/ysm-ai-engine/tree/51ec9f534fa2cb5a52d2dcadea39184a769bc21e)
 
-## 🛠 使用指南（Python API & 命令行全流程）
+![引擎示例的三视图与斜面渲染](docs/showcase/turnaround.png)
+
+<details>
+<summary>参考图分析、建模与渲染示例</summary>
 
 ### 第 1 步：分析参考三视图
 
 ```bash
 ysm-analyze path/to/character_3view.jpg -o reference --height 34.0
 ```
-自动输出 `reference/crops/ref_front.png`、`ref_side.png`、`ref_back.png`、`reference/ref_ruler.png`（带 Bedrock 单位刻度线）及 `reference/ref_analysis.json`。
+非等宽三视图可加 `--cuts X1 X2` 指定两个分界像素。自动输出 `reference/crops/ref_front.png`、`ref_side.png`、`ref_back.png`、`reference/ref_ruler.png`（带 Bedrock 单位刻度线）及 `reference/ref_analysis.json`。
 
 ### 第 2 步：编写 Python 建模脚本
 
@@ -254,13 +113,7 @@ ysm-package dist/my_girl --fallback DEFAULT
 ysm-viewer dist/my_girl
 ```
 
----
-
-## 🤖 配合 AI Agent 使用
-
-先看 [简短流程](prompts/SKILL.md)。[技术速查](prompts/AGENT_GUIDE.md) 分为坐标、骨架、造型和动作四节。独立包与继承游戏动作的校验方式见第 4 步。本地增强基于 [chenx5452321/ysm-ai-engine](https://github.com/chenx5452321/ysm-ai-engine) 的 51ec9f5，保留 [Beerware 许可](LICENSE)。
-
----
+</details>
 
 ## 🎮 在 Minecraft 中安装生成的模型
 
@@ -273,7 +126,7 @@ ysm-viewer dist/my_girl
 
 ## 💖 贡献者 (Contributors)
 
-欢迎阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 提交 PR 或分享你的 YSM 角色示例！
+本工作区基于 chenx5452321/ysm-ai-engine 的 51ec9f5，保留原作者与贡献者署名。
 
 <table>
   <tr>
@@ -312,4 +165,4 @@ ysm-viewer dist/my_girl
 
 ## 📄 License
 
-本项目基于 [THE BEER-WARE LICENSE (Revision 42)](LICENSE) 开源（历史贡献提交沿用其原有 MIT 授权）。如果这个项目帮到了你，欢迎点一个 ⭐ **Star** 支持！
+[Beerware Revision 42](LICENSE) · [历史贡献的 MIT 许可](LICENSE-MIT)
