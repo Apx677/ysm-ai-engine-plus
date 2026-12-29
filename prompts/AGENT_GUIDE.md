@@ -1,0 +1,26 @@
+# YSM 建模速查
+
+按任务读一节。以下约束描述本引擎和指定实例，不代表所有模组版本。
+
+## 1. 坐标和工具
+
+Bedrock JSON 中 +Y 向上，脚底通常在 0，正面 north 朝 −Z。角色右侧是 −X。角度绕 pivot 旋转，正 rx 使上端向前、下端向后，正 ry 使正面向角色右侧，正 rz 使下端向角色右侧。对称件用 `YSMModel.add_mirrored_cube`。排朝向先看单轴试摆和侧视。可运行示例见 [build_model.py](../examples/skull_hoodie_girl/build_model.py)。
+
+## 2. 骨架和文件
+
+- 先读目标包和实例 `built/default` 的 `ysm.json → files.player`。在默认模型中从头、双手握点、腿和装备向上追到被动画驱动的祖先。可插辅助骨，检查转身时动作是否传到末端。各关节位置按本角色重定。
+- 引擎的最小骨名表见 [validate.py](../ysm_engine/validate.py) 的 `REQUIRED_BONES`，不能据此推断某实例完整骨架。第一人称 `export_arm_json` 把双臂设为零旋转根骨。第三人称手持动作仍需主模型接收。
+- JSON 用 UTF-8 无 BOM，spec 2，路径大小写一致。每面 UV 用整数，起点可为 0，尺寸非零，范围与 PNG 实际宽高匹配。保留可独立构建的源码，分开动作支点、可换零件和计时逻辑。
+
+## 3. 造型对照
+
+1. 打开选定图，先确认哪些设计要保留。有多视图时运行 `ysm-analyze IMAGE -o ref --height H`。核对 ref_ruler.png 的脚底、眼线和中线。非等宽图误切可用 `--cuts X1 X2` 指定左右分界像素。两视图默认按正背命名，先核实。缺视角标成推断。
+2. 灰模看剪影和关节。做人脸时放大原图或 ref/crops/zoom_face_super.png，对照可见的眼距、上睑、虹膜与脸部留白，别量透明面片外框。先看无遮挡的神态，再叠刘海与配件。
+3. 大轮廓用有厚度的块面，细线用贴图。用 `ysm-render turnaround GEO TEX --crops ref/crops -o views.png` 看正面、斜面遮挡、侧面厚度与背面衔接。必要时 `ysm-render overlay GEO TEX REF -o check.png --yaw 0` 同尺度比对。放大查接缝，缩小看辨识度。局部改动只复核相关角度与状态。
+
+## 4. 动作与发布
+
+- `python -m ysm_engine.inventory PACK DEFAULT --layer main --clip run` 查指定动作。省略后两个选项看分组统计。只比较单文件映射，同名空轨也可能盖掉默认。按需覆盖，保留装备挂点归零。
+- 方向错先查传动链和握点。转头异常查多层是否覆盖成对抵消的旋转。测试叠加、中断和结束，例如潜行叠手持、闭眼叠发光。控制器和轮盘核对入口、绑定和退出。
+- 有默认包时，灰模和发布前运行 `ysm-validate PACK --fallback DEFAULT`，打包同样传 `--fallback`。也可设 `YSM_FALLBACK`。没有默认包时按独立包检查本地 29 个主动作，不用空轨凑数。可选提示按角色功能判断。
+- `ysm-package PACK` 输出 ZIP 和 bbmodel。只打包自己的文件。分开说明静态检查、实际渲染和实机结果，尤其是物品匹配、Molang 与状态混合。
