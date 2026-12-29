@@ -1,18 +1,18 @@
 # 贡献指南 (Contributing Guide)
 
-欢迎为 **YSM AI Engine** 提交代码、文档改进、渲染优化或新的 YSM 角色示例！
+欢迎为 **YSM AI Engine Plus** 提交代码、文档改进、渲染优化或新的 YSM 角色示例！
 
 ## 一、快速提交流程
 
-1. 点击仓库右上角 **Fork**，将项目复刻到你的 GitHub 账号下。
-2. 克隆你的仓库并创建功能分支：
+1. 确认当前账号有此私有仓库的访问和分支写入权限。
+2. 克隆仓库并创建功能分支。
    ```bash
-   git clone https://github.com/<你的用户名>/ysm-ai-engine.git
-   cd ysm-ai-engine
-   pip install -e .
+   git clone https://github.com/Apx677/ysm-ai-engine-plus.git
+   cd ysm-ai-engine-plus
+   python bootstrap.py
    git checkout -b feat/your-feature-name
    ```
-3. 完成开发后，在本地运行全套自动化测试确保全部通过：
+3. 完成开发后，激活项目的 `.venv` 并运行全套测试。
    ```bash
    python -m unittest discover -s tests -v
    ```

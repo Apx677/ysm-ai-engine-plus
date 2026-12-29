@@ -1,6 +1,8 @@
-# YSM AI Engine · 建模工作区
+# YSM AI Engine Plus · 建模工作区
 
-**学习部署 [github.com/Apx677/ysm-ai-engine-private](https://github.com/Apx677/ysm-ai-engine-private)**
+基于 [chenx5452321/ysm-ai-engine](https://github.com/chenx5452321/ysm-ai-engine/tree/51ec9f534fa2cb5a52d2dcadea39184a769bc21e) 的个人维护版，增加了工作区初始化、概念与建模技能、骨骼和默认动作兼容检查。
+
+**学习部署 [github.com/Apx677/ysm-ai-engine-plus](https://github.com/Apx677/ysm-ai-engine-plus)**
 
 AI 收到这句话时，将本仓库完整放在新工作区根目录，包含 `.agents/`。本机 Git 未登录时可用已授权的 GitHub 连接器读取本仓库。保留已有文件，读 [AGENTS.md](AGENTS.md)，执行 `python bootstrap.py`，通过后即可开始。概念与建模技能已随仓库提供。
 
@@ -10,7 +12,7 @@ AI 收到这句话时，将本仓库完整放在新工作区根目录，包含 `
 在空目录使用有权读取私有库的 Git 和 Python 3.9+。如果已导入仓库，跳过克隆。
 
 ```bash
-git clone https://github.com/Apx677/ysm-ai-engine-private.git .
+git clone https://github.com/Apx677/ysm-ai-engine-plus.git .
 python bootstrap.py
 ```
 
@@ -22,7 +24,7 @@ python bootstrap.py
 
 </details>
 
-[建模速查](prompts/AGENT_GUIDE.md) · [完整 Python 示例](examples/skull_hoodie_girl/run_all.py) · [上游项目](https://github.com/chenx5452321/ysm-ai-engine/tree/51ec9f534fa2cb5a52d2dcadea39184a769bc21e)
+[建模速查](prompts/AGENT_GUIDE.md) · [完整 Python 示例](examples/skull_hoodie_girl/run_all.py)
 
 ![引擎示例的三视图与斜面渲染](docs/showcase/turnaround.png)
 
