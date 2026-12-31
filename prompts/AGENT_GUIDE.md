@@ -24,6 +24,7 @@ Bedrock JSON 中 +Y 向上，脚底通常在 0，正面 north 朝 −Z。角色�
 - 方向错先查传动链和握点。转头异常查多层是否覆盖成对抵消的旋转。测试叠加、中断和结束，例如潜行叠手持、闭眼叠发光。控制器和轮盘核对入口、绑定和退出。
 - 有默认包时，灰模和发布前运行 `ysm-validate PACK --fallback DEFAULT`，打包同样传 `--fallback`。也可设 `YSM_FALLBACK`。没有默认包时按独立包检查本地 29 个主动作，不用空轨凑数。可选提示按角色功能判断。
 - `ysm-check PACK` 查薄片背面透出、共面闪烁、多套贴图透明区不一致，并量出每个动作的最低点。闪烁项可能藏在模型内部，最低点按动作含义判断。
+- `ysm-check-clip PACK` 扫动作全程 3D 骨骼穿模深度（支持 `--group 名字=骨名片段` 查裙摆、尾巴、翅膀等附件）；`ysm-render night` 离线看夜间 `ysmGlow*` 发光遮挡效果；`ysm-render sheet` / `ysm-render gif` 零依赖导出动作连拍图与循环动图（半透明薄纱加 `--translucent`）。
 - `ysm-package PACK` 输出 ZIP 和 bbmodel。加 `--tag v2` 会把版本写进文件名和游戏内名称，多版可同时安装。只打包自己的文件。分开说明静态检查、实际渲染和实机结果，尤其是物品匹配、Molang 与状态混合。
 
 ## 5. 游戏与预览的差别
@@ -38,6 +39,8 @@ Bedrock JSON 中 +Y 向上，脚底通常在 0，正面 north 朝 −Z。角色�
 
 - **头链分工**：默认 `sneak`（`UpBody`+`Head`）与 `tac:hold:*`（`AllHead`+`Head`）靠成对抵消维持平视。自制表情与手部（吃喝/吹角/望远镜等）的局部头动统一写中间骨 `MHead`；全身定格轮盘动作显式归零 `AllBody`/`UpBody`/`UpperBody`/`AllHead`/`MHead`（及自定义躯干枢纽）。
 - **状态与 Molang 易错点**：`ctrl.sneak` = **潜行移动**，`ctrl.sneaking` = **潜行静止**（切勿写反）；生命判断用 `query.health > 0`（无 `q.is_alive`）；`math.sin` 单位为**角度**；`??` 务必外加括号如 `(v.x ?? 0)`；`player.post_main*` 优先级低于 `arm`（手部条件动画）且高于 `player.main`。
+- **控制器与受击机制**：`attacked` 受击在主层**替换**而非叠加走跑跳（~0.5 秒内 `ctrl.walk/run/jump` 全为假）；自动触发的循环状态切回空 `default` 时无 `blend_transition`，共用骨会一帧跳回，应先经平滑归位收场状态再回 `default`。
+- **姿态与关节经验**：游泳 `swim` 与滑翔 `elytra_fly` 除用 `MHead` 抵消俯仰外，还需 `MAllBody` 转 `-ysm.head_pitch`、`AllBody` 随 `ysm.head_yaw` 侧身；外侧枢轴的膝盖/手肘弯曲勿超 90° 防背面穿出；高度可参考官方常见值（潜行脚底抬高约 1.5–2 抵消游戏下压、坐船胯约 17.8、坐/骑约 16）。
 - **骨骼与轮盘规范**：控制器计时占位专设 0 方块空骨（勿借可见装饰骨）；自建眉毛避开默认 `pre_parallel1` 驱动的 `RightEyebrow`/`LeftEyebrow`；`extra_animation_buttons` 必须在 `extra_animation` 或 `extra_animation_classify` 中用 `"#<id>"` 绑定，否则轮盘不可见。
 - **自发光与闭眼**：`ysmGlow*` 仅用于眼睛与真光源/光效（普通金属饰品不加），贴图须严格 `0/255` alpha，与父方块同倾角，`ysm.json` 显式声明 `all_cutout: false` 与 `render_layers_first: false`；闭眼动画同步后推眼睛 `Z` 藏进头骨防漏光。
 - **美术底线**：精修贴图与轮廓靠手绘像素或 Blockbench 精雕，忌用脚本套程序光影滤镜或简单方块加壳。

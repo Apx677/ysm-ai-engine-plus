@@ -17,6 +17,7 @@ from .builder import (
     tint_color,
 )
 from .check import check_pack
+from .clip_check import check_animation_clipping
 from .export_bbmodel import export_bbmodel
 from .package import package_all
 from .proportions import measure_proportions, render_proportions
@@ -24,9 +25,13 @@ from .renderer import (
     BedrockScene,
     compare_silhouettes,
     evaluate_animation,
+    render_anim_gif,
+    render_anim_sheet,
     render_clay_turnaround,
     render_closeups,
     render_compare,
+    render_night,
+    render_night_view,
     render_overlay_compare,
     render_poses,
     render_skeleton_pivots,
@@ -35,12 +40,13 @@ from .renderer import (
 )
 from .validate import REQUIRED_BONES, REQUIRED_MAIN_ANIMS, validate_pack
 
-__version__ = "0.2.4"
+__version__ = "0.2.6"
 
 __all__ = [
     "__version__",
     "ALL_FACES",
     "BedrockScene",
+    "check_animation_clipping",
     "check_pack",
     "compare_silhouettes",
     "REQUIRED_BONES",
@@ -56,9 +62,13 @@ __all__ = [
     "measure_proportions",
     "package_all",
     "parse_color",
+    "render_anim_gif",
+    "render_anim_sheet",
     "render_clay_turnaround",
     "render_closeups",
     "render_compare",
+    "render_night",
+    "render_night_view",
     "render_overlay_compare",
     "render_poses",
     "render_proportions",

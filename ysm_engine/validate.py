@@ -18,6 +18,7 @@ if __package__:
     from .qa_checks import (
         check_wheel_bindings,
         check_molang_expressions,
+        check_controller_transitions,
         check_animations_quality,
         check_glow_and_texture_hygiene,
         check_coplanar_zfighting,
@@ -28,6 +29,7 @@ else:
     from qa_checks import (
         check_wheel_bindings,
         check_molang_expressions,
+        check_controller_transitions,
         check_animations_quality,
         check_glow_and_texture_hygiene,
         check_coplanar_zfighting,
@@ -430,6 +432,7 @@ def validate_pack(pack_dir: Path, quiet: bool = False, *, fallback: Path | None 
 
     check_wheel_bindings(ysm, supplied, errors, warnings)
     check_molang_expressions(supplied, controller_docs, errors, warnings)
+    check_controller_transitions(supplied, controller_docs, warnings)
     check_animations_quality(supplied, errors, warnings)
     if main_bones_map and primary_tex_img is not None:
         check_glow_and_texture_hygiene(main_bones_map, primary_tex_img, ysm, warnings)

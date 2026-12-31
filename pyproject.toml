@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysm-ai-engine"
-version = "0.2.5"
+version = "0.2.6"
 description = "Procedural Minecraft YSM (Yes Steve Model) 2.6.0 modeling, SSAO software rendering, and validation engine built for AI agents."
 readme = "README.md"
 license = { text = "Beerware" }
@@ -23,6 +23,7 @@ ysm-analyze = "ysm_engine.analyze_ref:main"
 ysm-render = "ysm_engine.renderer:main"
 ysm-validate = "ysm_engine.validate:main"
 ysm-check = "ysm_engine.check:main"
+ysm-check-clip = "ysm_engine.clip_check:main"
 ysm-proportions = "ysm_engine.proportions:main"
 ysm-package = "ysm_engine.package:main"
 ysm-export-bbmodel = "ysm_engine.export_bbmodel:main"

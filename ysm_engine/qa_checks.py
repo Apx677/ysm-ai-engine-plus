@@ -14,6 +14,52 @@ import numpy as np
 _INVALID_QUERY_RE = re.compile(r"\b(?:q|query)\.is_alive\b")
 _UNPAREN_COALESCE_RE = re.compile(r"(?:&&|\|\||\?|:)[^()]*\?\?|\?\?[^()]*(?:&&|\|\||\?|:)")
 _CTRL_ANIM_NAME_RE = re.compile(r"\.animations\[\d+\]$")
+_MOLANG_CALL_RE = re.compile(r"\b(query|q|ysm|ctrl|math)\.([a-zA-Z_][a-zA-Z0-9_]*)\b", re.IGNORECASE)
+
+# Verified OpenYSM 2.5/2.6 & Bedrock Molang namespaces (audited against 28 real packs + official wiki)
+_KNOWN_MATH = {
+    "abs", "acos", "asin", "atan", "atan2", "ceil", "clamp", "cos", "die_roll",
+    "die_roll_integer", "exp", "floor", "hermite_blend", "lerp", "lerprotate",
+    "ln", "max", "min", "min_angle", "mod", "pi", "pow", "random",
+    "random_integer", "round", "sin", "sqrt", "trunc",
+}
+_KNOWN_QUERY = {
+    "actor_count", "all_animations_finished", "anim_time", "any_animation_finished",
+    "body_x_rotation", "body_y_rotation", "cardinal_facing", "cardinal_facing_2d",
+    "cardinal_player_facing", "day", "distance_from_camera", "equipped_item_all_tags",
+    "equipped_item_any_tag", "eye_target_x_rotation", "eye_target_y_rotation",
+    "frame_alpha", "get_equipped_item_name", "ground_speed", "has_cape", "has_rider",
+    "head_x_rotation", "head_y_rotation", "health", "hurt_time", "is_baby",
+    "is_breathing", "is_crawling", "is_eating", "is_first_person", "is_gliding",
+    "is_in_water", "is_in_water_or_rain", "is_item_name_any", "is_jumping",
+    "is_moving", "is_on_fire", "is_on_ground", "is_riding", "is_sleeping",
+    "is_sneaking", "is_spectator", "is_sprinting", "is_swimming", "is_using_item",
+    "item_in_use_duration", "item_max_use_duration", "item_remaining_use_duration",
+    "life_time", "max_health", "modified_distance_moved", "modified_move_speed",
+    "moon_brightness", "moon_phase", "position", "position_delta", "rider_body_x_rotation",
+    "rider_body_y_rotation", "rider_head_x_rotation", "rider_head_y_rotation",
+    "time_of_day", "time_stamp", "vertical_speed", "walk_distance", "yaw_speed",
+}
+_KNOWN_YSM = {
+    "aim_progress", "armor_value", "arrow_count", "attack_damage", "bone_pivot_abs",
+    "bone_rot", "current_item_name", "dimension_name", "elytra_rot_x", "elytra_rot_y",
+    "elytra_rot_z", "empty_mainhand", "empty_offhand", "eye_in_water", "first_order",
+    "food_level", "ground_speed2", "has_any_curios", "has_boots", "has_chest_plate",
+    "has_elytra", "has_helmet", "has_leggings", "has_mainhand", "has_offhand",
+    "head_pitch", "head_yaw", "hit_target_type", "input_horizontal", "input_vertical",
+    "is_close_eyes", "is_open_air", "is_passenger", "is_riptide", "is_sleeping",
+    "l_hand_item", "mod_version", "particle", "perlin_noise", "r_hand_item",
+    "rendering_in_inventory", "rendering_in_paperdoll", "second_order",
+    "shoot_item_id", "stop_sound", "texture_name", "weather", "yya",
+}
+_KNOWN_CTRL = {
+    "armor", "attacked", "boat", "carryon_is_princess", "climb", "climbing", "death",
+    "elytra_fly", "fly", "has_sophisticated_backpack", "hold", "hover", "idle", "jump",
+    "ladder_down", "ladder_stillness", "ladder_up", "parcool_state",
+    "playing_extra_animation", "ride", "riptide", "run", "sit", "slashblade_animation",
+    "sleep", "sneak", "sneaking", "swim", "swim_stand", "swing", "tac_hold_gun",
+    "tac_is_aim", "tac_is_fire", "tac_is_reload", "use", "walk",
+}
 
 
 def _is_num(val) -> bool:
@@ -166,6 +212,7 @@ def check_molang_expressions(
     """Validate Molang syntax, invalid queries, macro leaks, and second_order ID collisions."""
     so_registry: Dict[str, tuple] = {}
     unparen_warned = 0
+    unknown_molang_warned: Set[str] = set()
     skip_literals = {"hold_on_last_frame", "catmullrom", "linear", "step"}
     skip_suffixes = (".effect", ".lerp_mode", ".initial_state", ".format_version", ".locator")
 
@@ -197,6 +244,17 @@ def check_molang_expressions(
                 errors.append(f"Molang {path}: unbalanced parentheses/brackets/quotes in {val!r}")
             if _INVALID_QUERY_RE.search(val):
                 errors.append(f"Molang {path}: invalid query 'is_alive' (use 'query.health > 0')")
+            # Audit Molang namespace identifiers against OpenYSM 2.6 reference table
+            stripped_q = re.sub(r"'[^']*'", "''", val)
+            for raw_ns, raw_fn in _MOLANG_CALL_RE.findall(stripped_q):
+                ns, fn = raw_ns.lower(), raw_fn.lower()
+                if ns in ("q", "query") and fn == "is_alive":
+                    continue  # already reported as hard error above
+                table = _KNOWN_MATH if ns == "math" else _KNOWN_QUERY if ns in ("q", "query") else _KNOWN_YSM if ns == "ysm" else _KNOWN_CTRL
+                tok = f"{ns}.{fn}"
+                if fn not in table and tok not in unknown_molang_warned and len(unknown_molang_warned) < 6:
+                    unknown_molang_warned.add(tok)
+                    warnings.append(f"Molang {path}: unverified identifier '{tok}' (check OpenYSM 2.6 Molang reference)")
             if "??" in val and unparen_warned < 5:
                 # Check if ?? appears outside inner parens next to logical/ternary ops
                 stripped = re.sub(r"\([^()]*\?\?[^()]*\)", "(COALESCE)", val)
@@ -552,6 +610,122 @@ def check_coplanar_zfighting(main_bones_map: dict, tex_img, warnings: List[str])
                     )
                     if len(reported) >= 8:
                         return
+
+
+def _is_dynamic_loop_clip(cd: dict) -> bool:
+    """True if a looping clip actually animates visible bones (not a static locator/equipment offset)."""
+    if cd.get("loop") is not True:
+        return False
+    bones = cd.get("bones")
+    if not isinstance(bones, dict) or not bones:
+        return False
+    # Pure locator-offset toggles (e.g. backpack/weapon holsters) are intentional instant switches
+    if all("Locator" in bn for bn in bones):
+        return False
+    raw_len = cd.get("animation_length")
+    if _is_num(raw_len) and float(raw_len) > 0.0:
+        return True
+    # Also dynamic if any track uses keyframe dicts
+    for tr in bones.values():
+        if isinstance(tr, dict) and any(isinstance(v, dict) for v in tr.values()):
+            return True
+    return False
+
+
+def check_controller_transitions(
+    supplied: dict,
+    controller_docs: List[tuple],
+    warnings: List[str],
+) -> None:
+    """Detect 0-delay empty-state ping-pong loops and abrupt drops from looping custom states to empty states."""
+    all_clips: Dict[str, dict] = {}
+    for anims in supplied.values():
+        if isinstance(anims, dict):
+            all_clips.update(anims)
+
+    loco_ctrl_re = re.compile(
+        r"\b(?:ctrl\.(?:walk|run|sneak|sneaking|jump|attacked|swim|fly|elytra_fly|climb|climbing|ladder_\w+|ride|boat|sit|sleep|armor|has_sophisticated_backpack)|ysm\.has_any_curios)\b"
+    )
+    trivial_conds = {"1", "1.0", "true", "(1)", "(true)"}
+    warned = 0
+
+    for rel, doc in controller_docs:
+        if not isinstance(doc, dict):
+            continue
+        ctls = doc.get("animation_controllers")
+        if not isinstance(ctls, dict):
+            continue
+        for cname, ctl in ctls.items():
+            if not isinstance(ctl, dict) or not ctl:
+                continue
+            states = ctl.get("states")
+            if not isinstance(states, dict):
+                continue
+
+            empty_states = {
+                sname for sname, scfg in states.items()
+                if isinstance(scfg, dict) and not (isinstance(scfg.get("animations"), list) and scfg["animations"])
+            }
+
+            # 1. Detect immediate ping-pong between two empty states with unconditional edges
+            uncond_empty: Dict[str, Set[str]] = {}
+            for sname in empty_states:
+                scfg = states[sname]
+                transitions = scfg.get("transitions")
+                if not isinstance(transitions, list):
+                    continue
+                for edge in transitions:
+                    if not isinstance(edge, dict):
+                        continue
+                    for dst, cond in edge.items():
+                        if dst in empty_states and isinstance(cond, str) and cond.strip().lower() in trivial_conds:
+                            uncond_empty.setdefault(sname, set()).add(dst)
+            for a, dsts in uncond_empty.items():
+                for b in dsts:
+                    if a < b and a in uncond_empty.get(b, ()):
+                        warnings.append(
+                            f"controller {rel} ({cname}): unconditional empty-state cycle '{a}' <-> '{b}'"
+                        )
+                        warned += 1
+                        if warned >= 6:
+                            return
+
+            # 2. Detect dynamic looping custom states dropping straight into an empty state without a return state
+            for sname, scfg in states.items():
+                if not isinstance(scfg, dict) or sname in empty_states:
+                    continue
+                anims = scfg.get("animations")
+                if not isinstance(anims, list):
+                    continue
+                looping_clips = []
+                for item in anims:
+                    keys = [item] if isinstance(item, str) else list(item.keys()) if isinstance(item, dict) else []
+                    for k in keys:
+                        cd = all_clips.get(k)
+                        if isinstance(cd, dict) and _is_dynamic_loop_clip(cd):
+                            looping_clips.append(k)
+                if not looping_clips:
+                    continue
+                transitions = scfg.get("transitions")
+                if not isinstance(transitions, list):
+                    continue
+                for edge in transitions:
+                    if not isinstance(edge, dict):
+                        continue
+                    for dst, cond in edge.items():
+                        if dst not in empty_states or not isinstance(cond, str):
+                            continue
+                        if "animations_finished" in cond or "animation_finished" in cond:
+                            continue
+                        if loco_ctrl_re.search(cond):
+                            continue
+                        warnings.append(
+                            f"controller {rel} ({cname}): looping state '{sname}' ({looping_clips[0]}) "
+                            f"transitions directly to empty state '{dst}' (may snap 1-frame; consider a return state)"
+                        )
+                        warned += 1
+                        if warned >= 6:
+                            return
 
 
 def _safe_eval_arith(expr: str) -> float:

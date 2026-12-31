@@ -141,11 +141,43 @@ def evaluate_animation(anim_json: dict, anim_name: str, t: float) -> Dict[str, d
     return out
 
 
+def _box_uv_to_faces(cube: dict, bone_mirror: bool = False) -> Optional[dict]:
+    """Convert Bedrock legacy box UV `[u, v]` into per-face UV dict matching `faces_spec`."""
+    raw_uv = cube.get("uv")
+    raw_sz = cube.get("size")
+    if not (isinstance(raw_uv, list) and len(raw_uv) >= 2 and isinstance(raw_sz, list) and len(raw_sz) == 3):
+        return None
+    if any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in (*raw_uv[:2], *raw_sz)):
+        return None
+    u, v = float(raw_uv[0]), float(raw_uv[1])
+    dx, dy, dz = (math.floor(float(a) + 1e-6) for a in raw_sz)
+    mirror = bool(cube.get("mirror", bone_mirror))
+    if mirror:
+        f = dict(
+            north=(u + dz + dx, v + dz, -dx, dy),
+            south=(u + dz + dx + dz + dx, v + dz, -dx, dy),
+            west=(u + dz, v + dz, -dz, dy),
+            east=(u + dz + dx + dz, v + dz, -dz, dy),
+            up=(u + dz + dx, v, -dx, dz),
+            down=(u + dz + dx + dx, v + dz, -dx, -dz),
+        )
+    else:
+        f = dict(
+            north=(u + dz, v + dz, dx, dy),
+            south=(u + dz + dx + dz, v + dz, dx, dy),
+            east=(u, v + dz, dz, dy),
+            west=(u + dz + dx, v + dz, dz, dy),
+            up=(u + dz, v, dx, dz),
+            down=(u + dz + dx, v + dz, dx, -dz),
+        )
+    return {k: {"uv": [a, b], "uv_size": [w, h]} for k, (a, b, w, h) in f.items()}
+
+
 class BedrockScene:
     """Loads Bedrock 1.12.0 JSON + RGBA texture and builds world-space triangles."""
 
     def __init__(self, geo_path: Union[str, Path], tex_path: Union[str, Path]):
-        with open(geo_path, "r", encoding="utf-8") as f:
+        with open(geo_path, "r", encoding="utf-8-sig") as f:
             self.geo = json.load(f)
         with Image.open(tex_path) as tex_im:
             self.tex = np.array(tex_im.convert("RGBA"), dtype=np.uint8)
@@ -208,7 +240,25 @@ class BedrockScene:
             get_xform(b["name"])
         return cache
 
-    def build_triangles(self, anim_pose: Optional[Dict[str, dict]] = None):
+    def _is_glow_bone(self, bname: str) -> bool:
+        """OpenYSM emissive rendering applies to `ysmGlow*` bones and their descendants."""
+        seen = set()
+        cur = bname
+        while cur and cur not in seen:
+            if cur.startswith("ysmGlow"):
+                return True
+            seen.add(cur)
+            b = self.bones_map.get(cur)
+            cur = b.get("parent") if isinstance(b, dict) else None
+        return False
+
+    def build_triangles(
+        self,
+        anim_pose: Optional[Dict[str, dict]] = None,
+        *,
+        exclude_glow: bool = False,
+        glow_v_offset: float = 0.0,
+    ):
         """Returns arrays: verts (N,3,3), uvs (N,3,2), normals (N,3)."""
         xforms = self.compute_bone_transforms(anim_pose)
         tri_verts = []
@@ -220,9 +270,14 @@ class BedrockScene:
 
         for b in self.bones_list:
             bname = b["name"]
+            is_glow = self._is_glow_bone(bname)
+            if exclude_glow and is_glow:
+                continue
             M_bone, _, vis = xforms[bname]
             if not vis:
                 continue
+            v_shift = glow_v_offset if is_glow else 0.0
+            bone_mirror = bool(b.get("mirror", False))
             for cube in b.get("cubes", []):
                 ox, oy, oz = [float(v) for v in cube["origin"]]
                 sx, sy, sz = [float(v) for v in cube["size"]]
@@ -248,6 +303,8 @@ class BedrockScene:
                 t3 = M[:3, 3]
 
                 uv_obj = cube.get("uv", {})
+                if isinstance(uv_obj, list):
+                    uv_obj = _box_uv_to_faces(cube, bone_mirror=bone_mirror)
                 if not isinstance(uv_obj, dict):
                     continue
 
@@ -280,12 +337,24 @@ class BedrockScene:
 
                 for fname, (pts, nrm) in faces_spec.items():
                     fuv = uv_obj.get(fname)
-                    if not fuv:
+                    if not isinstance(fuv, dict):
                         continue
                     u0, v0 = float(fuv["uv"][0]) * sx_uv, float(fuv["uv"][1]) * sy_uv
                     uw, vh = float(fuv["uv_size"][0]) * sx_uv, float(fuv["uv_size"][1]) * sy_uv
                     if abs(uw) < 1e-6 or abs(vh) < 1e-6:
                         continue
+                    if glow_v_offset > 0.0:
+                        # Clamp source V inside [0, tex_h] BEFORE shifting so OOB/negative UVs
+                        # can never bleed across stacked halves in night emissive rendering.
+                        v_a = max(0.0, min(float(self.tex_h), v0))
+                        v_b = max(0.0, min(float(self.tex_h), v0 + vh))
+                        v0, vh = v_a + v_shift, v_b - v_a
+                        if abs(vh) < 1e-6:
+                            vh = 1e-4 if v_a < float(self.tex_h) else -1e-4
+                            if v_a >= float(self.tex_h):
+                                v0 = float(self.tex_h) + v_shift - 1e-4
+                    else:
+                        v0 += v_shift
 
                     wpts = pts @ R3.T + t3
                     wnrm = R3 @ nrm
@@ -437,10 +506,19 @@ def render_view(
     clay: bool = False,
     ssao: bool = True,
     two_sided: bool = True,
-) -> Image.Image:
+    translucent: bool = False,
+    unlit: bool = False,
+    _exclude_glow: bool = False,
+    _glow_v_offset: float = 0.0,
+    _tex_override: Optional[np.ndarray] = None,
+    _alpha_cutoff: int = 128,
+    _return_alpha: bool = False,
+) -> Union[Image.Image, Tuple[Image.Image, np.ndarray]]:
     """
     two_sided draws back faces too, as the game does. A thin piece whose back
     reuses the front texture then shows a mirrored copy through its holes.
+    translucent=True runs an opaque pass + alpha-aware front pass so semi-transparent
+    veils/ribbons (alpha 16..249) composite naturally over the body behind them.
 
     Camera orbit convention in Right-Handed Blockbench space:
       yaw_deg = 0   : Straight Front (camera at -Z looking toward +Z)
@@ -448,7 +526,30 @@ def render_view(
       yaw_deg = +90 : Straight Left-Side profile (camera at -X_rh, character faces LEFT)
       yaw_deg = 180 : Straight Back (camera at +Z looking toward -Z)
     """
-    verts, uvs, normals = scene.build_triangles(anim_pose)
+    active_tex = scene.tex if _tex_override is None else _tex_override
+    if translucent and not clay and _tex_override is None:
+        semi = (active_tex[..., 3] >= 16) & (active_tex[..., 3] < 250)
+        if np.any(semi):
+            solid_tex = active_tex.copy()
+            solid_tex[active_tex[..., 3] < 250] = 0
+            common = dict(
+                width=width, height=height, yaw_deg=yaw_deg, pitch_deg=pitch_deg,
+                target=target, distance=distance, fov_deg=fov_deg, ortho_scale=ortho_scale,
+                anim_pose=anim_pose, bg_color=bg_color, ground_shadow=ground_shadow,
+                clay=False, ssao=ssao, two_sided=two_sided, translucent=False,
+                unlit=unlit, _exclude_glow=_exclude_glow, _glow_v_offset=_glow_v_offset,
+            )
+            a = np.asarray(render_view(scene, _tex_override=solid_tex, **common), dtype=np.float32)
+            full_im, abuf = render_view(
+                scene, _tex_override=active_tex, _alpha_cutoff=16, _return_alpha=True, **common
+            )
+            b = np.asarray(full_im, dtype=np.float32)
+            w = abuf[:, :, None]
+            return Image.fromarray(np.clip(a * (1.0 - w) + b * w, 0, 255).astype(np.uint8), mode="RGB")
+
+    verts, uvs, normals = scene.build_triangles(
+        anim_pose, exclude_glow=_exclude_glow, glow_v_offset=_glow_v_offset
+    )
     tgt = np.array(target, dtype=np.float64)
 
     yaw = math.radians(yaw_deg)
@@ -480,6 +581,7 @@ def render_view(
     img[:, :] = bg_color
     zbuf = np.full((height, width), np.inf, dtype=np.float64)
     nbuf = np.zeros((height, width, 3), dtype=np.float32)
+    abuf = np.ones((height, width), dtype=np.float32) if _return_alpha else None
 
     if ortho_scale is not None:
         ppu_cam = height / ortho_scale
@@ -504,7 +606,8 @@ def render_view(
             img = np.clip(img.astype(np.float32) * (1.0 - sh[:, :, None]), 0, 255).astype(np.uint8)
 
     if len(verts) == 0:
-        return Image.fromarray(img, mode="RGB")
+        im_out = Image.fromarray(img, mode="RGB")
+        return (im_out, abuf) if _return_alpha else im_out
 
     rel = verts - cam_pos[None, None, :]
     cx = np.einsum("ijk,k->ij", rel, cam_right)
@@ -519,7 +622,9 @@ def render_view(
     ndotl1 = np.clip(np.einsum("ik,k->i", normals, light_key), 0.0, 1.0)
     ndotl2 = np.clip(np.einsum("ik,k->i", normals, light_fill), 0.0, 1.0)
     up_boost = np.clip(normals[:, 1], -1.0, 1.0) * (0.14 if clay else 0.09)
-    if clay:
+    if unlit:
+        shade = np.ones(len(verts), dtype=np.float64)
+    elif clay:
         shade = np.clip(0.50 + 0.40 * ndotl1 + 0.14 * ndotl2 + up_boost, 0.36, 1.04)
     else:
         shade = np.clip(0.78 + 0.20 * ndotl1 + 0.08 * ndotl2 + up_boost, 0.68, 1.05)
@@ -542,8 +647,8 @@ def render_view(
         np.einsum("ik,k->i", normals, forward),
     ], axis=1).astype(np.float32)
 
-    tex = scene.tex
-    tw, th = scene.tex_w, scene.tex_h
+    tex = active_tex
+    th, tw = tex.shape[:2]
 
     for i in range(len(verts)):
         if cz[i, 0] <= 0.2 or cz[i, 1] <= 0.2 or cz[i, 2] <= 0.2:
@@ -618,7 +723,7 @@ def render_view(
         ty_i = np.clip(np.floor(np.clip(vv, v_lo, v_hi - 1e-4)).astype(np.int32), 0, th - 1)
 
         rgba = tex[ty_i, tx_i]
-        alpha_ok = rgba[:, 3] >= 128
+        alpha_ok = rgba[:, 3] >= _alpha_cutoff
         if not np.any(alpha_ok):
             continue
 
@@ -627,11 +732,13 @@ def render_view(
         mx = mx[alpha_ok]
         sub_z[my, mx] = depth[mask][alpha_ok]
         nbuf[min_y + my, min_x + mx] = normals_cam[i]
+        if abuf is not None:
+            abuf[min_y + my, min_x + mx] = rgba[alpha_ok, 3].astype(np.float32) / 255.0
         base_rgb = np.full((len(my), 3), 238.0, dtype=np.float32) if clay else rgba[alpha_ok, :3].astype(np.float32)
         rgb_lit = np.clip(base_rgb * shade[i], 0, 255).astype(np.uint8)
         img[min_y + my, min_x + mx] = rgb_lit
 
-    if ssao:
+    if ssao and not unlit:
         ao = _compute_ssao(zbuf, nbuf, ppu_cam, clay=clay)
         valid = np.isfinite(zbuf)
         strength = 0.32 if clay else 0.21
@@ -642,7 +749,8 @@ def render_view(
         shaded = np.clip(img.astype(np.float32) * ao_rgb, 0, 255).astype(np.uint8)
         img = np.where(valid[:, :, None], shaded, img)
 
-    return Image.fromarray(img, mode="RGB")
+    im_out = Image.fromarray(img, mode="RGB")
+    return (im_out, abuf) if _return_alpha else im_out
 
 
 def _fit_panel(im: Image.Image, tw: int, th: int, bg=(255, 255, 255)) -> Image.Image:
@@ -1142,6 +1250,266 @@ def render_skeleton_pivots(
     return out
 
 
+def _load_pack_assets(pack_dir: Union[str, Path], texture: int = 0):
+    pack = Path(pack_dir)
+    ysm = json.loads((pack / "ysm.json").read_text("utf-8-sig"))
+    player = ysm["files"]["player"]
+    tex_list = player.get("texture")
+    if not isinstance(tex_list, list) or not tex_list:
+        raise ValueError(f"{pack}: ysm.json has no player.texture entries")
+    tex_entry = tex_list[min(max(0, texture), len(tex_list) - 1)]
+    tex_rel = tex_entry["uv"] if isinstance(tex_entry, dict) else tex_entry
+    if not isinstance(tex_rel, str) or not tex_rel:
+        raise ValueError(f"{pack}: invalid texture path {tex_rel!r}")
+    scene = BedrockScene(pack / player["model"]["main"], pack / tex_rel)
+    anim_docs = {}
+    raw_anims = player.get("animation")
+    if isinstance(raw_anims, dict):
+        for layer, rel in raw_anims.items():
+            if not isinstance(rel, str) or not rel:
+                continue
+            ap = pack / rel
+            if ap.is_file():
+                try:
+                    anim_docs[layer] = json.loads(ap.read_text("utf-8-sig"))
+                except Exception:
+                    pass
+    return pack, scene, anim_docs
+
+
+def _safe_clip_length(clip_data, default: float = 1.0) -> float:
+    if isinstance(clip_data, dict):
+        raw = clip_data.get("animation_length")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and float(raw) > 0.0:
+            return float(raw)
+    return default
+
+
+def _find_clip_doc(anim_docs: dict, clip_name: str):
+    for layer in ("main", "extra", "arm", "tac"):
+        doc = anim_docs.get(layer)
+        if isinstance(doc, dict) and clip_name in (doc.get("animations") or {}):
+            return doc
+    for doc in anim_docs.values():
+        if isinstance(doc, dict) and clip_name in (doc.get("animations") or {}):
+            return doc
+    return None
+
+
+def render_night_view(
+    scene: BedrockScene,
+    width: int = 440,
+    height: int = 700,
+    yaw_deg: float = -24.0,
+    pitch_deg: float = 4.0,
+    target: Sequence[float] = (0.0, 16.5, 0.0),
+    distance: float = 78.0,
+    fov_deg: float = 26.0,
+    ortho_scale: Optional[float] = None,
+    anim_pose: Optional[Dict[str, dict]] = None,
+    ambient: float = 0.22,
+    glow: float = 1.0,
+    translucent: bool = False,
+    two_sided: bool = True,
+) -> Image.Image:
+    """
+    Renders a night-time emissive preview: ambient scene is dimmed and cool-tinted while
+    `ysmGlow*` bones render full-bright with true 3D Z-buffer occlusion by hair/head/limbs.
+    """
+    common = dict(
+        width=width, height=height, yaw_deg=yaw_deg, pitch_deg=pitch_deg,
+        target=target, distance=distance, fov_deg=fov_deg, ortho_scale=ortho_scale,
+        anim_pose=anim_pose, ground_shadow=False, clay=False, two_sided=two_sided,
+    )
+    day_base = np.asarray(
+        render_view(
+            scene, bg_color=(110, 128, 185), ssao=False, translucent=translucent,
+            _exclude_glow=True, **common
+        ),
+        dtype=np.float32,
+    )
+    night_base = day_base * (np.array([0.80, 0.90, 1.25], dtype=np.float32) * float(ambient))
+
+    has_glow = any(scene._is_glow_bone(b.get("name", "")) for b in scene.bones_list)
+    if not has_glow or glow <= 0.0:
+        return Image.fromarray(np.clip(night_base, 0, 255).astype(np.uint8), mode="RGB")
+
+    # Pass 2: non-glow bones sample black RGB + original alpha (exact Z-buffer occlusion);
+    # ysmGlow* bones sample original full-bright RGBA from the stacked lower half.
+    black_occ = scene.tex.copy()
+    black_occ[..., :3] = 0
+    stacked = np.vstack([black_occ, scene.tex])
+    glow_arr = np.asarray(
+        render_view(
+            scene, bg_color=(0, 0, 0), ssao=False, unlit=True,
+            _glow_v_offset=float(scene.tex_h), _tex_override=stacked, **common
+        ),
+        dtype=np.float32,
+    )
+    g_strength = float(max(0.0, min(1.5, glow)))
+    on = np.clip(glow_arr.max(axis=2, keepdims=True) / 200.0, 0.0, 1.0) * min(1.0, g_strength)
+    comp = night_base * (1.0 - on) + np.minimum(glow_arr * 1.12, 255.0) * g_strength
+    return Image.fromarray(np.clip(comp, 0, 255).astype(np.uint8), mode="RGB")
+
+
+def render_night(
+    geo_path: Union[str, Path],
+    tex_path: Union[str, Path],
+    out_path: Union[str, Path],
+    anim_path: Optional[Union[str, Path]] = None,
+    clip: Optional[str] = None,
+    time: float = 0.0,
+    ambient: float = 0.22,
+    glow: float = 1.0,
+    translucent: bool = False,
+) -> Path:
+    """Renders a 3-panel Day vs Night Emissive vs Night Head Close-up preview sheet."""
+    scene = BedrockScene(geo_path, tex_path)
+    pose = None
+    if anim_path is not None and clip:
+        doc = json.loads(Path(anim_path).read_text("utf-8-sig"))
+        pose = evaluate_animation(doc, clip, time)
+    cy, _, dist = _auto_framing(scene)
+    head = scene.compute_bone_transforms(pose).get("Head")
+    hy = float(head[1][1]) + 3.0 if head else cy + 8.0
+    pw, ph = 420, 580
+    day_im = render_view(
+        scene, pw, ph, yaw_deg=-24.0, pitch_deg=4.0, target=(0, cy, 0),
+        distance=dist, anim_pose=pose, bg_color=(226, 232, 244),
+        ground_shadow=False, translucent=translucent,
+    )
+    night_full = render_night_view(
+        scene, pw, ph, yaw_deg=-24.0, pitch_deg=4.0, target=(0, cy, 0),
+        distance=dist, anim_pose=pose, ambient=ambient, glow=glow, translucent=translucent,
+    )
+    night_head = render_night_view(
+        scene, pw, ph, yaw_deg=-14.0, pitch_deg=2.0, target=(0, hy, 0),
+        distance=dist * 0.42, anim_pose=pose, ambient=ambient, glow=glow, translucent=translucent,
+    )
+    sheet = Image.new("RGB", (pw * 3, ph), (22, 26, 40))
+    for i, (im, lbl) in enumerate((
+        (day_im, "Day 3/4"),
+        (night_full, f"Night Emissive (glow={glow:.2f})"),
+        (night_head, "Night Head Close-up"),
+    )):
+        sheet.paste(_label_box(im, lbl), (i * pw, 0))
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+    return out
+
+
+def render_anim_sheet(
+    pack_dir: Union[str, Path],
+    out_path: Union[str, Path],
+    clips: Optional[Sequence[str]] = None,
+    frames: int = 4,
+    texture: int = 0,
+    yaw_deg: float = -28.0,
+    pitch_deg: float = 5.0,
+    translucent: bool = False,
+) -> Path:
+    """Renders a multi-clip, multi-frame animation contact sheet PNG (zero external deps)."""
+    _, scene, anim_docs = _load_pack_assets(pack_dir, texture=texture)
+    if not clips:
+        candidates = ("idle", "walk", "run", "sneak", "jump", "sit", "swim", "extra0", "extra1")
+        selected = [c for c in candidates if _find_clip_doc(anim_docs, c) is not None][:8]
+        if not selected:
+            for doc in anim_docs.values():
+                for c in (doc.get("animations") or {}):
+                    if not c.startswith(("pre_parallel", "parallel")):
+                        selected.append(c)
+                        if len(selected) >= 6:
+                            break
+                if len(selected) >= 6:
+                    break
+        clips = selected
+    if not clips:
+        raise ValueError(f"{pack_dir}: no animations found to render")
+
+    frames = max(1, min(8, int(frames)))
+    cy, _, dist = _auto_framing(scene)
+    pw, ph = 280, 380
+    sheet = Image.new("RGB", (pw * frames, ph * len(clips)), (236, 239, 247))
+    for row, cname in enumerate(clips):
+        doc = _find_clip_doc(anim_docs, cname)
+        if doc is None or not isinstance(doc["animations"].get(cname), dict):
+            raise ValueError(f"{pack_dir}: no valid clip named {cname!r}")
+        alen = _safe_clip_length(doc["animations"][cname], default=1.0)
+        ts = [0.0] if frames == 1 else list(np.linspace(0.0, alen * 0.88, frames))
+        for col, t in enumerate(ts):
+            pose = evaluate_animation(doc, cname, float(t))
+            im = render_view(
+                scene, pw, ph, yaw_deg=yaw_deg, pitch_deg=pitch_deg,
+                target=(0, cy, 0), distance=dist, anim_pose=pose,
+                bg_color=(232, 236, 245), ground_shadow=False, ssao=False,
+                translucent=translucent,
+            )
+            sheet.paste(_label_box(im, f"{cname} ({t:.2f}s)"), (col * pw, row * ph))
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+    return out
+
+
+def render_anim_gif(
+    pack_dir: Union[str, Path],
+    clip: str,
+    out_path: Union[str, Path],
+    fps: int = 12,
+    duration: Optional[float] = None,
+    texture: int = 0,
+    yaw_deg: float = -28.0,
+    pitch_deg: float = 5.0,
+    width: int = 300,
+    height: int = 420,
+    translucent: bool = False,
+    night: bool = False,
+) -> Path:
+    """Renders a looping animated GIF of one animation clip using native Pillow (no ffmpeg)."""
+    _, scene, anim_docs = _load_pack_assets(pack_dir, texture=texture)
+    doc = _find_clip_doc(anim_docs, clip)
+    if doc is None or not isinstance(doc["animations"].get(clip), dict):
+        raise ValueError(f"{pack_dir}: no valid clip named {clip!r}")
+    fps = max(2, min(30, int(fps)))
+    if duration is not None:
+        if float(duration) <= 0.0:
+            raise ValueError(f"duration must be > 0, got {duration!r}")
+        dur = float(duration)
+    else:
+        dur = _safe_clip_length(doc["animations"][clip], default=1.0)
+    n_frames = max(4, min(72, int(round(dur * fps))))
+    cy, _, dist = _auto_framing(scene)
+    imgs = []
+    for i in range(n_frames):
+        t = (i / n_frames) * dur
+        pose = evaluate_animation(doc, clip, t)
+        if night:
+            im = render_night_view(
+                scene, width, height, yaw_deg=yaw_deg, pitch_deg=pitch_deg,
+                target=(0, cy, 0), distance=dist, anim_pose=pose, translucent=translucent,
+            )
+        else:
+            im = render_view(
+                scene, width, height, yaw_deg=yaw_deg, pitch_deg=pitch_deg,
+                target=(0, cy, 0), distance=dist, anim_pose=pose,
+                bg_color=(232, 236, 245), ground_shadow=False, ssao=False,
+                translucent=translucent,
+            )
+        imgs.append(_label_box(im, f"{clip} ({t:.2f}s)"))
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    imgs[0].save(
+        out,
+        save_all=True,
+        append_images=imgs[1:],
+        duration=max(33, int(round(1000.0 / fps))),
+        loop=0,
+        optimize=True,
+    )
+    return out
+
+
 def main(argv: Optional[List[str]] = None):
     parser = argparse.ArgumentParser(description="YSM 3D Software Renderer CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1195,9 +1563,48 @@ def main(argv: Optional[List[str]] = None):
     p_cmp.add_argument("--time", type=float, default=0.0)
     p_cmp.add_argument("--texture", type=int, default=0, help="Texture index in ysm.json")
 
+    p_night = sub.add_parser("night", help="Render Day vs Night emissive (ysmGlow*) preview sheet")
+    p_night.add_argument("geo", type=Path)
+    p_night.add_argument("tex", type=Path)
+    p_night.add_argument("-o", "--out", type=Path, required=True)
+    p_night.add_argument("--anim", type=Path, default=None)
+    p_night.add_argument("--clip", default=None)
+    p_night.add_argument("--time", type=float, default=0.0)
+    p_night.add_argument("--ambient", type=float, default=0.22)
+    p_night.add_argument("--glow", type=float, default=1.0)
+    p_night.add_argument("--translucent", action="store_true")
+
+    p_sheet = sub.add_parser("sheet", help="Render multi-clip animation contact sheet PNG")
+    p_sheet.add_argument("pack", type=Path)
+    p_sheet.add_argument("-o", "--out", type=Path, required=True)
+    p_sheet.add_argument("--clips", nargs="+", default=None)
+    p_sheet.add_argument("--frames", type=int, default=4)
+    p_sheet.add_argument("--texture", type=int, default=0)
+    p_sheet.add_argument("--yaw", type=float, default=-28.0)
+    p_sheet.add_argument("--pitch", type=float, default=5.0)
+    p_sheet.add_argument("--translucent", action="store_true")
+
+    p_gif = sub.add_parser("gif", help="Render looping animated GIF of one clip (no ffmpeg required)")
+    p_gif.add_argument("pack", type=Path)
+    p_gif.add_argument("clip", type=str)
+    p_gif.add_argument("-o", "--out", type=Path, required=True)
+    p_gif.add_argument("--fps", type=int, default=12)
+    p_gif.add_argument("--duration", type=float, default=None)
+    p_gif.add_argument("--texture", type=int, default=0)
+    p_gif.add_argument("--yaw", type=float, default=-28.0)
+    p_gif.add_argument("--pitch", type=float, default=5.0)
+    p_gif.add_argument("--translucent", action="store_true")
+    p_gif.add_argument("--night", action="store_true")
+
     args = parser.parse_args(argv)
     if args.cmd == "compare":
         p = render_compare(args.packs, args.out, args.labels, args.clip, args.time, args.texture)
+    elif args.cmd == "night":
+        p = render_night(args.geo, args.tex, args.out, anim_path=args.anim, clip=args.clip, time=args.time, ambient=args.ambient, glow=args.glow, translucent=args.translucent)
+    elif args.cmd == "sheet":
+        p = render_anim_sheet(args.pack, args.out, clips=args.clips, frames=args.frames, texture=args.texture, yaw_deg=args.yaw, pitch_deg=args.pitch, translucent=args.translucent)
+    elif args.cmd == "gif":
+        p = render_anim_gif(args.pack, args.clip, args.out, fps=args.fps, duration=args.duration, texture=args.texture, yaw_deg=args.yaw, pitch_deg=args.pitch, translucent=args.translucent, night=args.night)
     elif args.cmd == "turnaround":
         p = render_turnaround_compare(args.geo, args.tex, args.crops, args.out)
     elif args.cmd == "clay":
