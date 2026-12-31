@@ -40,7 +40,7 @@ from .renderer import (
 )
 from .validate import REQUIRED_BONES, REQUIRED_MAIN_ANIMS, validate_pack
 
-__version__ = "0.2.6"
+__version__ = "0.2.7"
 
 __all__ = [
     "__version__",

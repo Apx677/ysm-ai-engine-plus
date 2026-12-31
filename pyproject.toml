@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysm-ai-engine"
-version = "0.2.6"
+version = "0.2.7"
 description = "Procedural Minecraft YSM (Yes Steve Model) 2.6.0 modeling, SSAO software rendering, and validation engine built for AI agents."
 readme = "README.md"
 license = { text = "Beerware" }
