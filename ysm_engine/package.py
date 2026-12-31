@@ -22,6 +22,19 @@ else:
     from .validate import validate_pack
 
 
+_JUNK_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+_JUNK_DIRS = {"__pycache__"}
+_JUNK_SUFFIXES = {".pyc", ".pyo"}
+
+
+def _is_junk_path(rel_path: Path) -> bool:
+    if any(part in _JUNK_DIRS for part in rel_path.parts):
+        return True
+    if rel_path.name in _JUNK_FILES or rel_path.suffix.lower() in _JUNK_SUFFIXES:
+        return True
+    return False
+
+
 def package_all(
     pack_dir: Path,
     out_dir: Optional[Path] = None,
@@ -29,6 +42,7 @@ def package_all(
     quiet: bool = False,
     *, fallback: Optional[Path] = None,
     tag: Optional[str] = None,
+    _validated: bool = False,
 ) -> Tuple[Path, Optional[Path]]:
     """Validates `pack_dir`, then packages `<name>.zip` and `<name>.bbmodel`.
 
@@ -40,18 +54,26 @@ def package_all(
     if tag:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
             raise ValueError(f"tag must be letters, digits, '.', '_' or '-': {tag!r}")
+        errs = validate_pack(pack_dir, quiet=quiet, fallback=fallback)
+        if errs:
+            raise SystemExit(f"Packaging aborted: {len(errs)} validation error(s).")
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp) / f"{pack_dir.name}_{tag}"
-            shutil.copytree(pack_dir, copy)
+            shutil.copytree(
+                pack_dir,
+                copy,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store", "Thumbs.db", "desktop.ini"),
+            )
             manifest = copy / "ysm.json"
             doc = json.loads(manifest.read_text(encoding="utf-8"))
             meta = doc.setdefault("metadata", {})
             meta["name"] = f"{meta.get('name', pack_dir.name)} {tag}"
             manifest.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
-            return package_all(copy, out_dir or pack_dir.parent, export_bb, quiet, fallback=fallback)
-    errs = validate_pack(pack_dir, quiet=quiet, fallback=fallback)
-    if errs:
-        raise SystemExit(f"Packaging aborted: {len(errs)} validation error(s).")
+            return package_all(copy, out_dir or pack_dir.parent, export_bb, quiet, fallback=fallback, _validated=True)
+    if not _validated:
+        errs = validate_pack(pack_dir, quiet=quiet, fallback=fallback)
+        if errs:
+            raise SystemExit(f"Packaging aborted: {len(errs)} validation error(s).")
 
     dest_dir = Path(out_dir).resolve() if out_dir else pack_dir.parent
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -60,7 +82,10 @@ def package_all(
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for file_path in sorted(pack_dir.rglob("*")):
             if file_path.is_file():
-                arcname = f"{pack_dir.name}/" + file_path.relative_to(pack_dir).as_posix()
+                rel = file_path.relative_to(pack_dir)
+                if _is_junk_path(rel):
+                    continue
+                arcname = f"{pack_dir.name}/" + rel.as_posix()
                 zf.write(file_path, arcname)
     if not quiet:
         print(f"Packaged YSM zip: {zip_path} ({zip_path.stat().st_size:,} bytes)")

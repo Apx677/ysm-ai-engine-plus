@@ -13,8 +13,10 @@ Features:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
@@ -45,36 +47,97 @@ def bedrock_rot_matrix(rot_deg: Sequence[float]) -> np.ndarray:
     return _rot_z(az) @ _rot_y(ay) @ _rot_x(ax)
 
 
+_MOLANG_FUNCS = {
+    "_dsin": lambda d: math.sin(math.radians(d)),
+    "_dcos": lambda d: math.cos(math.radians(d)),
+    "_clamp": lambda x, lo, hi: max(lo, min(hi, x)),
+    "_sqrt": lambda x: math.sqrt(max(0.0, x)),
+    "_pow": lambda a, b: math.pow(a, b) if abs(b) <= 64.0 else 0.0,
+    "_mod": lambda a, b: math.fmod(a, b) if abs(b) > 1e-12 else 0.0,
+    "abs": abs,
+    "max": max,
+    "min": min,
+    "floor": math.floor,
+    "ceil": math.ceil,
+    "round": round,
+}
+
+
+def _safe_eval_molang_ast(expr: str) -> float:
+    """Safely evaluate a Molang arithmetic/math expression via AST without eval()."""
+    tree = ast.parse(expr, mode="eval")
+
+    def _ev(node) -> float:
+        if isinstance(node, ast.Expression):
+            return _ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp):
+            val = _ev(node.operand)
+            if isinstance(node.op, ast.UAdd):
+                return +val
+            if isinstance(node.op, ast.USub):
+                return -val
+            raise ValueError("unsupported unary op")
+        if isinstance(node, ast.BinOp):
+            left = _ev(node.left)
+            right = _ev(node.right)
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, ast.Div):
+                if abs(right) < 1e-12:
+                    raise ZeroDivisionError("division by zero")
+                return left / right
+            if isinstance(node.op, ast.Mod):
+                if abs(right) < 1e-12:
+                    raise ZeroDivisionError("modulo by zero")
+                return left % right
+            raise ValueError("unsupported binary op")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+            fn = _MOLANG_FUNCS.get(node.func.id)
+            if fn is None:
+                raise ValueError(f"unsupported function {node.func.id}")
+            args = [_ev(a) for a in node.args]
+            return float(fn(*args))
+        raise ValueError("unsupported AST node")
+
+    return _ev(tree)
+
+
 def _eval_molang(val, anim_time: float) -> float:
+    if isinstance(val, bool):
+        return 1.0 if val else 0.0
     if isinstance(val, (int, float)):
         return float(val)
     if not isinstance(val, str):
         return 0.0
     expr = val.strip()
-    expr = expr.replace("query.anim_time", str(anim_time))
-    expr = expr.replace("q.anim_time", str(anim_time))
-    expr = expr.replace("query.life_time", str(anim_time))
-    expr = expr.replace("q.life_time", str(anim_time))
-    expr = expr.replace("query.modified_distance_moved", str(anim_time * 4.5))
-    expr = expr.replace("query.modified_move_speed", "1.0")
+    if not expr:
+        return 0.0
+    expr = re.sub(r"\b(?:query|q)\.anim_time\b", str(anim_time), expr)
+    expr = re.sub(r"\b(?:query|q)\.life_time\b", str(anim_time), expr)
+    expr = re.sub(r"\b(?:query|q)\.modified_distance_moved\b", str(anim_time * 4.5), expr)
+    expr = re.sub(r"\b(?:query|q)\.modified_move_speed\b", "1.0", expr)
     expr = expr.replace("math.sin", "_dsin")
     expr = expr.replace("math.cos", "_dcos")
     expr = expr.replace("math.abs", "abs")
     expr = expr.replace("math.clamp", "_clamp")
     expr = expr.replace("math.max", "max")
     expr = expr.replace("math.min", "min")
+    expr = expr.replace("math.sqrt", "_sqrt")
+    expr = expr.replace("math.pow", "_pow")
+    expr = expr.replace("math.mod", "_mod")
+    expr = expr.replace("math.floor", "floor")
+    expr = expr.replace("math.ceil", "ceil")
+    expr = expr.replace("math.round", "round")
     expr = expr.replace("math.pi", str(math.pi))
-    env = {
-        "__builtins__": {},
-        "_dsin": lambda d: math.sin(math.radians(d)),
-        "_dcos": lambda d: math.cos(math.radians(d)),
-        "_clamp": lambda x, lo, hi: max(lo, min(hi, x)),
-        "abs": abs,
-        "max": max,
-        "min": min,
-    }
     try:
-        return float(eval(expr, env, {}))
+        res = _safe_eval_molang_ast(expr)
+        return res if math.isfinite(res) else 0.0
     except Exception:
         return 0.0
 
@@ -114,8 +177,12 @@ def _eval_vec3(raw, anim_time: float, default=(0.0, 0.0, 0.0)) -> np.ndarray:
                 p1 = _eval_vec3(v1["pre"] if isinstance(v1, dict) and "pre" in v1 else v1, anim_time, default)
                 dt = max(1e-6, t1 - t0)
                 u = (anim_time - t0) / dt
-                if isinstance(v0, dict) and v0.get("lerp_mode") == "catmullrom":
-                    u = u * u * (3.0 - 2.0 * u)
+                if isinstance(v0, dict):
+                    mode = v0.get("lerp_mode")
+                    if mode == "step":
+                        u = 0.0
+                    elif mode == "catmullrom":
+                        u = u * u * (3.0 - 2.0 * u)
                 return p0 * (1.0 - u) + p1 * u
     return np.array(default, dtype=np.float64)
 

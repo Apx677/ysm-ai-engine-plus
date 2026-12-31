@@ -7,8 +7,15 @@ import argparse
 import base64
 import json
 import uuid
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Union
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from ysm_engine.renderer import _box_uv_to_faces
+else:
+    from .renderer import _box_uv_to_faces
 
 
 def _uid() -> str:
@@ -142,6 +149,8 @@ def export_bbmodel(
 
             faces_bb = {}
             uv_obj = cube.get("uv", {})
+            if isinstance(uv_obj, list):
+                uv_obj = _box_uv_to_faces(cube, bone_mirror=bool(b.get("mirror", False))) or {}
             if isinstance(uv_obj, dict):
                 for fname in ("north", "east", "south", "west", "up", "down"):
                     if fname in uv_obj:

@@ -438,10 +438,11 @@ def validate_pack(pack_dir: Path, quiet: bool = False, *, fallback: Path | None 
         check_glow_and_texture_hygiene(main_bones_map, primary_tex_img, ysm, warnings)
         check_coplanar_zfighting(main_bones_map, primary_tex_img, warnings)
 
+    check_controllers(pack_dir, player.get("animation_controllers", []),
+                      set().union(*supplied.values()) if supplied else set(), errors, warnings, _check_exact_case_path)
+
     if fallback:
         check_fallback(fallback, main_bones_map, supplied, errors, warnings, _check_exact_case_path, REQUIRED_MAIN_ANIMS)
-        check_controllers(pack_dir, player.get("animation_controllers", []),
-                          set().union(*supplied.values()) if supplied else set(), errors, warnings, _check_exact_case_path)
         if not errors and main_rel and primary_tex_rel:
             check_cross_layer_head_balance(pack_dir, main_rel, primary_tex_rel, Path(fallback), supplied, warnings)
     elif not quiet:

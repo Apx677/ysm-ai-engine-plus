@@ -25,7 +25,7 @@ def ready(env):
     # missing editable install, e.g. after a workspace has been moved.
     suffix = ".exe" if os.name == "nt" else ""
     if not all((BIN / ("ysm-" + name + suffix)).is_file() for name in
-               ("analyze", "render", "viewer", "validate", "check", "proportions", "package", "export-bbmodel")):
+               ("analyze", "render", "viewer", "validate", "check", "check-clip", "proportions", "package", "export-bbmodel")):
         return False
     return subprocess.run(
         [PYTHON, "-I", "-c", PROBE, ROOT / "ysm_engine" / "__init__.py"],

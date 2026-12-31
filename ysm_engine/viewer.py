@@ -64,8 +64,13 @@ class _ViewerHandler(http.server.SimpleHTTPRequestHandler):
             candidate = (self.model_dir / rel).resolve()
             if self.model_dir == candidate or self.model_dir in candidate.parents:
                 return str(candidate)
+            return str(STATIC_DIR / "__blocked__")
         rel = clean.lstrip("/") or "index.html"
-        return str((STATIC_DIR / rel).resolve())
+        static_root = STATIC_DIR.resolve()
+        candidate = (static_root / rel).resolve()
+        if static_root == candidate or static_root in candidate.parents:
+            return str(candidate)
+        return str(static_root / "__blocked__")
 
     def do_GET(self):
         clean = self.path.split("?", 1)[0].split("#", 1)[0]
@@ -96,14 +101,18 @@ class _ViewerHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class _ThreadingTCPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def create_server(
     model_dir: Optional[Path] = None,
     host: str = "127.0.0.1",
     port: int = 8765,
 ) -> socketserver.TCPServer:
-    socketserver.TCPServer.allow_reuse_address = True
     handler = functools.partial(_ViewerHandler, model_dir=model_dir)
-    return socketserver.TCPServer((host, port), handler)
+    return _ThreadingTCPServer((host, port), handler)
 
 
 def main(argv: Optional[list[str]] = None):

@@ -411,9 +411,14 @@ def check_glow_and_texture_hygiene(
     """Check ysmGlow* binary alpha, manifest flags, parent cube rotation alignment, and alpha=254 pixels."""
     if tex_img is None:
         return
+    if __package__:
+        from .renderer import _box_uv_to_faces
+    else:
+        from renderer import _box_uv_to_faces
+
     rgba = tex_img.convert("RGBA")
     W, H = rgba.size
-    px = rgba.load()
+    alpha_arr = np.asarray(rgba, dtype=np.uint8)[:, :, 3]
 
     glow_bones = [b for n, b in main_bones_map.items() if n.startswith("ysmGlow")]
     if glow_bones:
@@ -429,6 +434,7 @@ def check_glow_and_texture_hygiene(
         if not isinstance(bone, dict):
             continue
         is_glow = bname.startswith("ysmGlow")
+        bone_mirror = bool(bone.get("mirror", False))
         cubes = bone.get("cubes")
         if not isinstance(cubes, list):
             continue
@@ -460,6 +466,8 @@ def check_glow_and_texture_hygiene(
             if not isinstance(c, dict):
                 continue
             uv = c.get("uv")
+            if isinstance(uv, list):
+                uv = _box_uv_to_faces(c, bone_mirror=bone_mirror)
             if not isinstance(uv, dict):
                 continue
             for fname, fuv in uv.items():
@@ -467,21 +475,15 @@ def check_glow_and_texture_hygiene(
                 if box is None:
                     continue
                 x0, x1, y0, y1 = box
-                semi = 0
-                has_254 = False
-                for yy in range(y0, y1):
-                    for xx in range(x0, x1):
-                        a = px[xx, yy][3]
-                        if 0 < a < 255:
-                            semi += 1
-                            if a == 254:
-                                has_254 = True
-                if is_glow and semi > 0:
-                    warnings.append(
-                        f"main.json: ysmGlow face {bname}[{ci}].{fname} has {semi} semi-transparent px "
-                        "(use strict 0/255 alpha to avoid dark fringes)"
-                    )
-                elif not is_glow and has_254:
+                patch_a = alpha_arr[y0:y1, x0:x1]
+                if is_glow:
+                    semi = int(np.count_nonzero((patch_a > 0) & (patch_a < 255)))
+                    if semi > 0:
+                        warnings.append(
+                            f"main.json: ysmGlow face {bname}[{ci}].{fname} has {semi} semi-transparent px "
+                            "(use strict 0/255 alpha to avoid dark fringes)"
+                        )
+                elif bool(np.any(patch_a == 254)):
                     alpha254_faces += 1
 
     if alpha254_faces:
@@ -533,6 +535,11 @@ def check_coplanar_zfighting(main_bones_map: dict, tex_img, warnings: List[str])
         rot_cache[bn] = rotated
         return rotated
 
+    if __package__:
+        from .renderer import _box_uv_to_faces
+    else:
+        from renderer import _box_uv_to_faces
+
     # Collect axis-aligned faces: (plane_coord, u0, u1, v0, v1, rgb_mean, label)
     faces_by_dir: Dict[str, list] = {d: [] for d in ("north", "south", "east", "west", "up", "down")}
     for bname, bone in main_bones_map.items():
@@ -542,6 +549,7 @@ def check_coplanar_zfighting(main_bones_map: dict, tex_img, warnings: List[str])
             continue
         if has_rotated_ancestor(bname):
             continue
+        bone_mirror = bool(bone.get("mirror", False))
         cubes = bone.get("cubes")
         if not isinstance(cubes, list):
             continue
@@ -554,6 +562,8 @@ def check_coplanar_zfighting(main_bones_map: dict, tex_img, warnings: List[str])
             o = _as_vec3(c.get("origin"))
             s = _as_vec3(c.get("size"))
             uv = c.get("uv")
+            if isinstance(uv, list):
+                uv = _box_uv_to_faces(c, bone_mirror=bone_mirror)
             if o is None or s is None or not isinstance(uv, dict):
                 continue
             raw_inf = c.get("inflate", 0.0)

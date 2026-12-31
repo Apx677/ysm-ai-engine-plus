@@ -242,9 +242,20 @@ def check_animation_clipping(
             return True
         return False
 
+    present_groups = sorted({g for g in groups.values() if g})
+    enabled_group_pairs = [
+        (present_groups[a], present_groups[b])
+        for a in range(len(present_groups))
+        for b in range(a + 1, len(present_groups))
+        if pair_enabled(present_groups[a], present_groups[b])
+    ]
+
     samples = max(2, int(samples))
     threshold = max(0.0, float(min_depth))
     findings: Dict[str, List[dict]] = {}
+    if not enabled_group_pairs:
+        return findings
+
     for label, doc, cname in clip_sources:
         cdata = doc["animations"][cname]
         raw_len = cdata.get("animation_length")
@@ -254,24 +265,34 @@ def check_animation_clipping(
         for t in ts:
             pose = evaluate_animation(doc, cname, float(t))
             obbs = _collect_obbs(scene, pose, groups)
-            n = len(obbs)
-            if n < 2:
+            if len(obbs) < 2:
                 continue
-            centers = np.array([o[6] for o in obbs])
-            radii = np.array([o[7] for o in obbs])
-            for i in range(n):
-                oi = obbs[i]
-                dists = np.linalg.norm(centers[i + 1:] - oi[6], axis=1)
-                cand = np.where(dists < (radii[i + 1:] + oi[7]))[0]
-                for off in cand:
-                    j = i + 1 + int(off)
-                    oj = obbs[j]
-                    if not pair_enabled(oi[0], oj[0]):
-                        continue
+            by_group: Dict[str, List[tuple]] = {}
+            for o in obbs:
+                by_group.setdefault(o[0], []).append(o)
+            group_arrays = {
+                g: (np.array([o[6] for o in lst]), np.array([o[7] for o in lst]))
+                for g, lst in by_group.items()
+            }
+            for g1, g2 in enabled_group_pairs:
+                list1 = by_group.get(g1)
+                list2 = by_group.get(g2)
+                if not list1 or not list2:
+                    continue
+                c1, r1 = group_arrays[g1]
+                c2, r2 = group_arrays[g2]
+                # Vectorized pairwise bounding-sphere cull across the two groups
+                diff = c1[:, None, :] - c2[None, :, :]
+                dist_sq = np.einsum("ijk,ijk->ij", diff, diff)
+                rsum = r1[:, None] + r2[None, :]
+                ii, jj = np.where(dist_sq < rsum * rsum)
+                key = (g1, g2) if g1 <= g2 else (g2, g1)
+                for idx_a, idx_b in zip(ii, jj):
+                    oi = list1[int(idx_a)]
+                    oj = list2[int(idx_b)]
                     d = _obb_penetration_depth(oi, oj)
                     if d <= 0.0 or d < threshold:
                         continue
-                    key = tuple(sorted((oi[0], oj[0])))
                     prev = best_by_pair.get(key)
                     if prev is None or d > prev[0]:
                         best_by_pair[key] = (
@@ -299,6 +320,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--group", action="append", default=[], help="Custom group as Name=Pat1,Pat2 (repeatable)")
     parser.add_argument("--include-torso", action="store_true", help="Also check limbs against Torso")
     parser.add_argument("--json", type=Path, default=None, help="Optional JSON report path")
+    parser.add_argument("--fail-on-clip", action="store_true", help="Exit with code 1 when clipping is detected")
     args = parser.parse_args(argv)
 
     custom: Dict[str, List[str]] = {}
@@ -334,7 +356,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             for it in items[:3]
         )
         print(f"  {clip}: {top}")
-    return 0
+    return 1 if args.fail_on_clip else 0
 
 
 if __name__ == "__main__":

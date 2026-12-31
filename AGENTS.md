@@ -1,6 +1,6 @@
 # YSM 工作区
 
-收到“学习部署”时，用本仓库根目录作工作区，保留隐藏的 `.agents/`。在此运行 `python bootstrap.py`，检查结果后汇报。已部署的项目直接用 `.venv`。修改引擎后用该环境运行 `python -m unittest discover -s tests`。
+收到“学习部署”时，若仅用于引擎开发或单工作区管理，可在本仓库根目录保留隐藏的 `.agents/` 并运行 `python bootstrap.py`，检查结果后汇报；若希望角色目录干净、避免与引擎文件混放，只需在固定引擎目录部署一次并全局安装（`pip install .` + 将 `.agents/skills/` 同步至全局技能目录），之后任意新建的空角色目录均可直接使用全部 `ysm-*` 命令与技能，无需重复部署。已部署的引擎目录直接用 `.venv`，修改引擎后用该环境运行 `python -m unittest discover -s tests`。
 
 角色概念、审稿和三视图用 [$ysm-concept](.agents/skills/ysm-concept/SKILL.md)，制作、修改和复核模型用 [$ysm-model](.agents/skills/ysm-model/SKILL.md)。技能未列出时直接读对应文件。“开始”“继续”也按任务选择。
 

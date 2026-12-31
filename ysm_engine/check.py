@@ -23,9 +23,9 @@ from PIL import Image
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from ysm_engine.renderer import BedrockScene, evaluate_animation
+    from ysm_engine.renderer import BedrockScene, _box_uv_to_faces, evaluate_animation
 else:
-    from .renderer import BedrockScene, evaluate_animation
+    from .renderer import BedrockScene, _box_uv_to_faces, evaluate_animation
 
 THIN = 0.3        # model units; thicker boxes hide their own back face
 SAME_PLANE = 0.004
@@ -51,8 +51,11 @@ def find_leaking_backs(geo: dict, tex: np.ndarray) -> Dict[str, int]:
     sy = tex.shape[0] / float(desc.get("texture_height", tex.shape[0]))
     found: Dict[str, int] = {}
     for bone in model.get("bones", []):
+        bone_mirror = bool(bone.get("mirror", False))
         for cube in bone.get("cubes", []):
             uv = cube.get("uv")
+            if isinstance(uv, list):
+                uv = _box_uv_to_faces(cube, bone_mirror=bone_mirror)
             if not isinstance(uv, dict):
                 continue
             for axis, near, far in ((2, "north", "south"), (0, "east", "west"), (1, "up", "down")):
