@@ -107,8 +107,20 @@ def check_controllers(pack, refs, clips, errors, warnings, exact):
             continue
         try:
             doc = json.loads((pack / rel).read_text("utf-8-sig"))
-            for name, ctl in doc["animation_controllers"].items():
+            ctls = doc["animation_controllers"]
+            if not isinstance(ctls, dict):
+                raise TypeError("animation_controllers must be an object")
+        except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+            errors.append(f"Invalid controller {rel}: {exc}")
+            continue
+        for name, ctl in ctls.items():
+            # OpenYSM allows empty {} overrides to disable a default controller
+            if isinstance(ctl, dict) and not ctl:
+                continue
+            try:
                 states = ctl["states"]
+                if not isinstance(states, dict):
+                    raise TypeError(f"{name}: states must be an object")
                 pending = [ctl.get("initial_state", "default")]
                 seen = set()
                 while pending:
@@ -119,17 +131,25 @@ def check_controllers(pack, refs, clips, errors, warnings, exact):
                         raise ValueError(f"{name}: missing state {key}")
                     seen.add(key)
                     for edge in states[key].get("transitions", []):
-                        pending.extend(edge.keys())
+                        if isinstance(edge, dict):
+                            pending.extend(edge.keys())
                 for unused in sorted(states.keys() - seen):
                     warnings.append(f"{name}: unreachable state {unused}")
-                if name == "player.post_main":
-                    for state, cfg in states.items():
-                        for item in cfg.get("animations", []):
-                            for key in ([item] if isinstance(item, str) else item.keys()):
-                                if key not in clips and not key.startswith("controller."):
-                                    warnings.append(f"{name}/{state}: animation {key} not found locally")
-        except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
-            errors.append(f"Invalid controller {rel}: {exc}")
+                for state, cfg in states.items():
+                    if not isinstance(cfg, dict):
+                        continue
+                    for item in cfg.get("animations", []) or []:
+                        if isinstance(item, str):
+                            keys = [item]
+                        elif isinstance(item, dict):
+                            keys = list(item.keys())
+                        else:
+                            continue
+                        for key in keys:
+                            if key not in clips and not key.startswith("controller."):
+                                warnings.append(f"{name}/{state}: animation {key} not found locally")
+            except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                errors.append(f"Invalid controller {rel}: {exc}")
 
 
 

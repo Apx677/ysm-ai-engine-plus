@@ -29,7 +29,15 @@ Bedrock JSON 中 +Y 向上，脚底通常在 0，正面 north 朝 −Z。角色�
 ## 5. 游戏与预览的差别
 
 - 实机确认：每个面正反都画。薄片背面照抄正面贴图会透出左右翻转的一份，眼睛最明显。只看正面的贴片背面留透明。
-- 实机确认：文件名不同的包可以并存，`/ysm model reload` 重载，便于在游戏里对比版本。
+- 实机确认：文件名不同的包可以并存，发新版换独立目录名与 `metadata.name` 防同名缓存，游戏内用 `/ysm reload`（或 `/ysm model reload`）重载。
 - 推断：游戏给头叠加视线角度，游泳、滑翔、爬行要在头部上层骨骼抵消。
 - 推断：缺少的 `parallel`、`pre_parallel` 槽可能由默认包补上，盖掉自制眨眼。
 - 推断：潜行时游戏会把人往下放一点，脚底要相应抬高。
+
+## 6. OpenYSM 2.6 实测铁律
+
+- **头链分工**：默认 `sneak`（`UpBody`+`Head`）与 `tac:hold:*`（`AllHead`+`Head`）靠成对抵消维持平视。自制表情与手部（吃喝/吹角/望远镜等）的局部头动统一写中间骨 `MHead`；全身定格轮盘动作显式归零 `AllBody`/`UpBody`/`UpperBody`/`AllHead`/`MHead`（及自定义躯干枢纽）。
+- **状态与 Molang 易错点**：`ctrl.sneak` = **潜行移动**，`ctrl.sneaking` = **潜行静止**（切勿写反）；生命判断用 `query.health > 0`（无 `q.is_alive`）；`math.sin` 单位为**角度**；`??` 务必外加括号如 `(v.x ?? 0)`；`player.post_main*` 优先级低于 `arm`（手部条件动画）且高于 `player.main`。
+- **骨骼与轮盘规范**：控制器计时占位专设 0 方块空骨（勿借可见装饰骨）；自建眉毛避开默认 `pre_parallel1` 驱动的 `RightEyebrow`/`LeftEyebrow`；`extra_animation_buttons` 必须在 `extra_animation` 或 `extra_animation_classify` 中用 `"#<id>"` 绑定，否则轮盘不可见。
+- **自发光与闭眼**：`ysmGlow*` 仅用于眼睛与真光源/光效（普通金属饰品不加），贴图须严格 `0/255` alpha，与父方块同倾角，`ysm.json` 显式声明 `all_cutout: false` 与 `render_layers_first: false`；闭眼动画同步后推眼睛 `Z` 藏进头骨防漏光。
+- **美术底线**：精修贴图与轮廓靠手绘像素或 Blockbench 精雕，忌用脚本套程序光影滤镜或简单方块加壳。

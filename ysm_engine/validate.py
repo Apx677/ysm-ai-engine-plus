@@ -15,8 +15,24 @@ import argparse
 import os
 if __package__:
     from .compat import check_fallback, check_controllers, check_audio
+    from .qa_checks import (
+        check_wheel_bindings,
+        check_molang_expressions,
+        check_animations_quality,
+        check_glow_and_texture_hygiene,
+        check_coplanar_zfighting,
+        check_cross_layer_head_balance,
+    )
 else:
     from compat import check_fallback, check_controllers, check_audio
+    from qa_checks import (
+        check_wheel_bindings,
+        check_molang_expressions,
+        check_animations_quality,
+        check_glow_and_texture_hygiene,
+        check_coplanar_zfighting,
+        check_cross_layer_head_balance,
+    )
 import json
 import sys
 from pathlib import Path
@@ -262,6 +278,8 @@ def validate_pack(pack_dir: Path, quiet: bool = False, *, fallback: Path | None 
     if not isinstance(tex_list, list) or not tex_list:
         errors.append("ysm.json: files.player.texture must be a non-empty array")
         tex_w = tex_h = 512
+        primary_tex_img = None
+        primary_tex_rel = None
     else:
         tex_paths: List[Tuple[int, str]] = []
         for i, entry in enumerate(tex_list):
@@ -275,9 +293,13 @@ def validate_pack(pack_dir: Path, quiet: bool = False, *, fallback: Path | None 
 
         if not tex_paths:
             tex_w = tex_h = 512
+            primary_tex_img = None
+            primary_tex_rel = None
         else:
             tex_w = tex_h = 512
             base_size = None
+            primary_tex_img = None
+            primary_tex_rel = None
             for i, tex_rel in tex_paths:
                 try:
                     with Image.open(pack_dir / tex_rel) as im:
@@ -285,6 +307,9 @@ def validate_pack(pack_dir: Path, quiet: bool = False, *, fallback: Path | None 
                         size = im.size
                         mode = im.mode
                         fmt = im.format
+                        if i == 0:
+                            primary_tex_img = im.copy()
+                            primary_tex_rel = tex_rel
                 except Exception as e:
                     errors.append(f"ysm.json: unreadable texture[{i}] {tex_rel!r}: {e}")
                     continue
@@ -384,14 +409,38 @@ def validate_pack(pack_dir: Path, quiet: bool = False, *, fallback: Path | None 
                 if req_a not in anims:
                     errors.append(f"{arel}: missing required YSM main animation '{req_a}'")
         for aname, acfg in anims.items():
-            for bname in acfg.get("bones", {}).keys():
+            abones = acfg.get("bones")
+            if not isinstance(abones, dict):
+                continue
+            for bname in abones.keys():
                 if main_bones and bname not in main_bones:
                     errors.append(f"{arel} -> animation '{aname}' references unknown bone '{bname}'")
+
+    controller_docs = []
+    ctrl_refs = player.get("animation_controllers", [])
+    if isinstance(ctrl_refs, str):
+        ctrl_refs = [ctrl_refs]
+    if isinstance(ctrl_refs, list):
+        for crel in ctrl_refs:
+            if _check_exact_case_path(pack_dir, crel):
+                try:
+                    controller_docs.append((crel, json.loads((pack_dir / crel).read_text("utf-8-sig"))))
+                except Exception:
+                    pass
+
+    check_wheel_bindings(ysm, supplied, errors, warnings)
+    check_molang_expressions(supplied, controller_docs, errors, warnings)
+    check_animations_quality(supplied, errors, warnings)
+    if main_bones_map and primary_tex_img is not None:
+        check_glow_and_texture_hygiene(main_bones_map, primary_tex_img, ysm, warnings)
+        check_coplanar_zfighting(main_bones_map, primary_tex_img, warnings)
 
     if fallback:
         check_fallback(fallback, main_bones_map, supplied, errors, warnings, _check_exact_case_path, REQUIRED_MAIN_ANIMS)
         check_controllers(pack_dir, player.get("animation_controllers", []),
-                          set().union(*supplied.values()), errors, warnings, _check_exact_case_path)
+                          set().union(*supplied.values()) if supplied else set(), errors, warnings, _check_exact_case_path)
+        if not errors and main_rel and primary_tex_rel:
+            check_cross_layer_head_balance(pack_dir, main_rel, primary_tex_rel, Path(fallback), supplied, warnings)
     elif not quiet:
         print("Pack-only validation. Use --fallback <built/default> for runtime arm dependencies.")
     lang_rel = files.get("language_path", "lang")
