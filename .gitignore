@@ -7,8 +7,11 @@
 !/docs/
 !/examples/
 !/prompts/
+!/styles/
 !/tests/
 !/ysm_engine/
+# Private reference pictures stay on this computer.
+/styles/*.png
 .env
 .env.*
 

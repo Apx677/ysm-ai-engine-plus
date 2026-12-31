@@ -1255,7 +1255,7 @@ export class YsmWebGLRenderer {
       gl.depthMask(true);
       gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
       const u = (name) => gl.getUniformLocation(this.progModel, name);
       gl.uniformMatrix4fv(u("uVP"), false, vpMat);
@@ -1309,7 +1309,7 @@ export class YsmWebGLRenderer {
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
       const us = (name) => gl.getUniformLocation(this.progStage, name);
       gl.uniformMatrix4fv(us("uVP"), false, vpMat);

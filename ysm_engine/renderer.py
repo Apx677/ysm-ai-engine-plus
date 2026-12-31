@@ -436,8 +436,12 @@ def render_view(
     ground_shadow: bool = True,
     clay: bool = False,
     ssao: bool = True,
+    two_sided: bool = True,
 ) -> Image.Image:
     """
+    two_sided draws back faces too, as the game does. A thin piece whose back
+    reuses the front texture then shows a mirrored copy through its holes.
+
     Camera orbit convention in Right-Handed Blockbench space:
       yaw_deg = 0   : Straight Front (camera at -Z looking toward +Z)
       yaw_deg = -24 : 3/4 Front (camera toward character's right-front)
@@ -453,6 +457,14 @@ def render_view(
     dir_y = math.sin(pitch)
     dir_z = -math.cos(yaw) * math.cos(pitch)
     cam_pos = tgt + np.array([dir_x, dir_y, dir_z], dtype=np.float64) * distance
+
+    if two_sided and len(verts):
+        # Point every normal at the camera, and draw true front faces first so
+        # that they win depth ties against a coplanar back face.
+        away = np.einsum("ij,ij->i", normals, cam_pos - verts.mean(axis=1)) <= 0.0
+        order = np.argsort(away, kind="stable")
+        verts, uvs = verts[order], uvs[order]
+        normals = np.where(away[:, None], -normals, normals)[order]
 
     forward = tgt - cam_pos
     forward /= np.linalg.norm(forward)
@@ -1010,6 +1022,53 @@ def render_poses(
     return out
 
 
+def render_compare(
+    packs: Sequence[Union[str, Path]],
+    out_path: Union[str, Path],
+    labels: Optional[Sequence[str]] = None,
+    clip: Optional[str] = None,
+    time: float = 0.0,
+    texture: int = 0,
+) -> Path:
+    """One row per pack under identical cameras: head front, head 3/4, body front, body 3/4, back."""
+    scenes, poses = [], []
+    for pack in map(Path, packs):
+        player = json.loads((pack / "ysm.json").read_text("utf-8-sig"))["files"]["player"]
+        tex = player["texture"][texture]
+        scenes.append(BedrockScene(pack / player["model"]["main"],
+                                   pack / (tex["uv"] if isinstance(tex, dict) else tex)))
+        pose = None
+        if clip:
+            docs = [json.loads((pack / rel).read_text("utf-8-sig"))
+                    for rel in player["animation"].values() if (pack / rel).is_file()]
+            doc = next((d for d in docs if clip in d.get("animations", {})), None)
+            if doc is None:
+                raise ValueError(f"{pack}: no clip named {clip!r}")
+            pose = evaluate_animation(doc, clip, time)
+        poses.append(pose)
+    # Frame every row from the first pack; per-row framing would hide size changes.
+    first = scenes[0]
+    cy, _, dist = _auto_framing(first, None, None)
+    head = first.compute_bone_transforms(None).get("Head")
+    hy = float(head[1][1]) + 3.0 if head else cy
+    views = [(0, 0, hy, dist * 0.42), (-28, 4, hy, dist * 0.42), (0, 3, cy, dist),
+             (-28, 5, cy, dist), (180, 4, cy, dist)]
+    size = 380
+    sheet = Image.new("RGB", (size * len(views), (size + 24) * len(scenes)), (255, 255, 255))
+    for row, (scene, pose) in enumerate(zip(scenes, poses)):
+        name = labels[row] if labels and row < len(labels) else Path(packs[row]).name
+        strip = Image.new("RGB", (sheet.width, size + 24), (255, 255, 255))
+        for col, (yaw, pitch, ty, d) in enumerate(views):
+            strip.paste(render_view(scene, size, size, yaw_deg=yaw, pitch_deg=pitch, target=(0, ty, 0),
+                                    distance=d, anim_pose=pose, bg_color=(226, 230, 240),
+                                    ground_shadow=False), (col * size, 24))
+        sheet.paste(_label_box(strip, name), (0, row * (size + 24)))
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+    return out
+
+
 def render_skeleton_pivots(
     geo_path: Union[str, Path],
     tex_path: Union[str, Path],
@@ -1128,8 +1187,18 @@ def main(argv: Optional[List[str]] = None):
     p_skel.add_argument("tex", type=Path)
     p_skel.add_argument("-o", "--out", type=Path, required=True)
 
+    p_cmp = sub.add_parser("compare", help="Render several packs or versions under identical cameras")
+    p_cmp.add_argument("packs", type=Path, nargs="+", help="Unpacked model folders, one row each")
+    p_cmp.add_argument("-o", "--out", type=Path, required=True)
+    p_cmp.add_argument("--labels", nargs="+", default=None, help="ASCII row labels (default: folder names)")
+    p_cmp.add_argument("--clip", default=None, help="Pose every pack with this clip")
+    p_cmp.add_argument("--time", type=float, default=0.0)
+    p_cmp.add_argument("--texture", type=int, default=0, help="Texture index in ysm.json")
+
     args = parser.parse_args(argv)
-    if args.cmd == "turnaround":
+    if args.cmd == "compare":
+        p = render_compare(args.packs, args.out, args.labels, args.clip, args.time, args.texture)
+    elif args.cmd == "turnaround":
         p = render_turnaround_compare(args.geo, args.tex, args.crops, args.out)
     elif args.cmd == "clay":
         p = render_clay_turnaround(args.geo, args.tex, args.out)

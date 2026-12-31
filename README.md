@@ -24,7 +24,7 @@ python bootstrap.py
 
 </details>
 
-[建模速查](prompts/AGENT_GUIDE.md) · [完整 Python 示例](examples/skull_hoodie_girl/run_all.py)
+[建模速查](prompts/AGENT_GUIDE.md) · [比例起步点](styles/方块少女.md) · [完整 Python 示例](examples/skull_hoodie_girl/run_all.py)
 
 ![引擎示例的三视图与斜面渲染](docs/showcase/turnaround.png)
 
@@ -96,8 +96,17 @@ ysm-render skeleton dist/my_girl/models/main.json dist/my_girl/textures/default.
 # 严格校验（必须 0 errors）
 ysm-validate dist/my_girl
 
+# 查能加载但画面会出错的问题：薄片背面透出、共面闪烁、动作陷地
+ysm-check dist/my_girl
+
 # 打包为可导入游戏的 .zip 与可编辑的 .bbmodel
 ysm-package dist/my_girl
+
+# 带版本号打包，多个版本可同时装进游戏对比
+ysm-package dist/my_girl --tag v2
+
+# 几个版本同机位并排
+ysm-render compare dist/my_girl_old dist/my_girl -o renders/compare.png
 ```
 
 继承 OpenYSM 动作时，DEFAULT 指目标实例解包的 built/default。以下命令替代上面两条。不加筛选参数的清单仅输出分组统计，追查单个动作可加 `--layer main --clip run`。
@@ -121,7 +130,7 @@ ysm-viewer dist/my_girl
 
 1. 确保客户端已安装 **Yes Steve Model (YSM 2.5 / 2.6.x)** 模组；
 2. 将打包好的 `*.zip`（或解压后的模型文件夹）放入 `.minecraft/config/yes_steve_model/custom/`；
-3. 按目标模组版本的指令重载，确认选择新模型并在游戏中测试；
+3. 用 `/ysm model reload` 重载，确认选择新模型并在游戏中测试。多个版本用不同文件名即可并存；
 4. 如需手动二次微调，直接用 **Blockbench 4.x / 5.x** 打开同目录下生成的 `*.bbmodel`。
 
 ---

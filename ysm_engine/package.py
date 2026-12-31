@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shutil
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -25,9 +28,27 @@ def package_all(
     export_bb: bool = True,
     quiet: bool = False,
     *, fallback: Optional[Path] = None,
+    tag: Optional[str] = None,
 ) -> Tuple[Path, Optional[Path]]:
-    """Validates `pack_dir`, then packages `<name>.zip` and `<name>.bbmodel`."""
+    """Validates `pack_dir`, then packages `<name>.zip` and `<name>.bbmodel`.
+
+    `tag` (e.g. "v2") goes into the file name, the folder inside the zip and the
+    in-game name, so several versions can be installed side by side. The source
+    folder is not modified.
+    """
     pack_dir = Path(pack_dir).resolve()
+    if tag:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
+            raise ValueError(f"tag must be letters, digits, '.', '_' or '-': {tag!r}")
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / f"{pack_dir.name}_{tag}"
+            shutil.copytree(pack_dir, copy)
+            manifest = copy / "ysm.json"
+            doc = json.loads(manifest.read_text(encoding="utf-8"))
+            meta = doc.setdefault("metadata", {})
+            meta["name"] = f"{meta.get('name', pack_dir.name)} {tag}"
+            manifest.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+            return package_all(copy, out_dir or pack_dir.parent, export_bb, quiet, fallback=fallback)
     errs = validate_pack(pack_dir, quiet=quiet, fallback=fallback)
     if errs:
         raise SystemExit(f"Packaging aborted: {len(errs)} validation error(s).")
@@ -74,8 +95,9 @@ def main(argv: List[str] | None = None):
     parser.add_argument("-o", "--out-dir", type=Path, default=None, help="Output directory (defaults to pack_dir parent)")
     parser.add_argument("--no-bbmodel", action="store_true", help="Skip exporting .bbmodel")
     parser.add_argument("--fallback", type=Path, help="Verify against OpenYSM built/default before packaging")
+    parser.add_argument("--tag", help="Version tag such as v2, so versions can be installed side by side")
     args = parser.parse_args(argv)
-    package_all(args.pack_dir, out_dir=args.out_dir, export_bb=not args.no_bbmodel, fallback=args.fallback)
+    package_all(args.pack_dir, out_dir=args.out_dir, export_bb=not args.no_bbmodel, fallback=args.fallback, tag=args.tag)
 
 
 if __name__ == "__main__":

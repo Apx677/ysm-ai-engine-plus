@@ -28,6 +28,7 @@
 
 - **保持零重型依赖**：核心引擎尽量仅依赖 `numpy` 与 `pillow`（前端预览器保持零构建依赖）。
 - **不要提交大体积构建产物**：`out/`、`dist/`、`renders/`、`*.zip`、`*.bbmodel` 已在 `.gitignore` 中排除；示例工程请提交可复现的源码脚本（`build_model.py` / `build_animations.py` / `run_all.py`）。
+- **风格写进 `styles/`**：一种风格一页，参考图放同目录但不会提交，只写量得出的比例。换一个角色可能不成立的（穿不穿鞋、发型、表情、某次改稿的原因）一律不写。
 - **保持 UTF-8 无 BOM 编码**，确保生成的 Bedrock JSON 与 YSM 2.6.0 规范完全兼容。
 
 非常感谢你的每一次贡献！PR 合并后，你的 GitHub 账号会自动出现在仓库的 Contributors 列表中。
